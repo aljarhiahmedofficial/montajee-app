@@ -65,11 +65,13 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Recorder -> "التسجيل"
         Screen.AudioDenoiseSetup -> "إزالة ضوضاء الصوت"
         Screen.ConvertAudio -> "تحويل صيغة الصوت"
+        Screen.EchoRange -> "صدى على جزء من الصوت"
         Screen.ImageToVideoSetup -> "صوت إلى فيديو"
         Screen.Progress -> "المعالجة"
         Screen.VideoPreview -> "معاينة الفيديو"
         Screen.AudioPreview -> "معاينة الصوت"
         Screen.Settings -> "الإعدادات"
+        Screen.About -> "حول التطبيق"
     }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
@@ -95,11 +97,13 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Recorder -> RecorderScreen(vm)
         Screen.AudioDenoiseSetup -> AudioDenoiseScreen(vm)
         Screen.ConvertAudio -> ConvertAudioScreen(vm)
+        Screen.EchoRange -> EchoRangeScreen(vm)
         Screen.ImageToVideoSetup -> ImageToVideoScreen(vm)
         Screen.Progress -> ProgressScreen(vm, activity)
         Screen.VideoPreview -> VideoPreviewScreen(vm)
         Screen.AudioPreview -> AudioPreviewScreen(vm)
         Screen.Settings -> SettingsScreen(vm)
+        Screen.About -> AboutScreen(vm)
     }
         UpdateOverlay(vm, ctx)
     }

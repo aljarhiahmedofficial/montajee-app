@@ -29,11 +29,13 @@ sealed interface Screen {
     data object Recorder : Screen
     data object AudioDenoiseSetup : Screen
     data object ConvertAudio : Screen
+    data object EchoRange : Screen
     data object ImageToVideoSetup : Screen
     data object Progress : Screen
     data object VideoPreview : Screen
     data object AudioPreview : Screen
     data object Settings : Screen
+    data object About : Screen
 }
 
 class AppVm : ViewModel() {

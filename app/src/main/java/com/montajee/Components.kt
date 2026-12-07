@@ -83,36 +83,59 @@ fun rememberMultiPicker(mimes: Array<String>, onPicked: (List<Uri>) -> Unit): ()
     return { l.launch(mimes) }
 }
 
+/** Opens the system file picker on the folder that matches the media type, filtered to it. */
 @Composable
-fun rememberPicker(mimes: Array<String>, onPicked: (Uri, String) -> Unit): () -> Unit {
+fun rememberPicker(mimes: Array<String>, initialFolder: String? = null, onPicked: (Uri, String) -> Unit): () -> Unit {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val l = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+    val l = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val uri = res.data?.data
+        if (res.resultCode == android.app.Activity.RESULT_OK && uri != null) {
             try { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             onPicked(uri, displayName(ctx, uri))
         }
     }
-    return { l.launch(mimes) }
+    return {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimes.first()
+            putExtra(Intent.EXTRA_MIME_TYPES, mimes)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            if (initialFolder != null) {
+                // Land on the folder the user expects: Movies, Music or Pictures.
+                putExtra("android.provider.extra.INITIAL_URI",
+                    Uri.parse("content://com.android.externalstorage.documents/document/primary%3A" + Uri.encode(initialFolder)))
+            }
+        }
+        try {
+            l.launch(i)
+        } catch (e: Exception) {
+            try { l.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = mimes.first(); putExtra(Intent.EXTRA_MIME_TYPES, mimes) }) } catch (_: Exception) {}
+        }
+    }
 }
 
 @Composable
 fun Page(title: String, onBack: (() -> Unit)?, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("رجوع", style = MaterialTheme.typography.labelLarge) }
+        if (title.isNotEmpty() || onBack != null) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) { Text("رجوع", style = MaterialTheme.typography.labelLarge) }
+                }
+                if (title.isNotEmpty()) {
+                    Text(
+                        title, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
+                    )
+                }
             }
-            Text(
-                title, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
-            )
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
         }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),

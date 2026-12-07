@@ -167,7 +167,7 @@ fun AudioTrimScreen(vm: AppVm) {
 @Composable
 fun ImageToVideoScreen(vm: AppVm) {
     val ctx = LocalContext.current
-    val pickImg = rememberPicker(arrayOf("image/*")) { u, n -> vm.image = u; vm.imageName = n }
+    val pickImg = rememberPicker(arrayOf("image/*"), "Pictures") { u, n -> vm.image = u; vm.imageName = n }
     val sizes = listOf("أفقي 1920×1080" to (1920 to 1080), "أفقي 1280×720" to (1280 to 720), "عمودي 1080×1920" to (1080 to 1920), "مربع 1080×1080" to (1080 to 1080))
     var size by remember { mutableStateOf(sizes[0]) }
     Page("تحويل الصوت إلى فيديو", { vm.pop() }) {

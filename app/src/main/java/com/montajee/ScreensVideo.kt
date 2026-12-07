@@ -28,13 +28,13 @@ import androidx.compose.runtime.mutableIntStateOf
 
 @Composable
 fun VideoInput(vm: AppVm) {
-    val pick = rememberPicker(arrayOf("video/*")) { u, n -> vm.video = u; vm.videoName = n }
+    val pick = rememberPicker(arrayOf("video/*"), "Movies") { u, n -> vm.video = u; vm.videoName = n }
     PickRow("الفيديو", vm.videoName, if (vm.video == null) "اختيار فيديو" else "تغيير الفيديو", pick)
 }
 
 @Composable
 fun AudioInput(vm: AppVm) {
-    val pick = rememberPicker(arrayOf("audio/*", "video/*")) { u, n -> vm.audio = u; vm.audioName = n }
+    val pick = rememberPicker(arrayOf("audio/*"), "Music") { u, n -> vm.audio = u; vm.audioName = n }
     PickRow("الملف الصوتي", vm.audioName, if (vm.audio == null) "اختيار ملف صوتي" else "تغيير الملف الصوتي", pick)
 }
 
@@ -43,7 +43,7 @@ fun pct(v: Float) = "${(v * 100).toInt()}٪"
 @Composable
 fun MixScreen(vm: AppVm) {
     val ctx = LocalContext.current
-    val pickMusic = rememberPicker(arrayOf("audio/*")) { u, n -> vm.music = u; vm.musicName = n }
+    val pickMusic = rememberPicker(arrayOf("audio/*"), "Music") { u, n -> vm.music = u; vm.musicName = n }
     Page("إضافة خلفية صوتية", { vm.pop() }) {
         VideoInput(vm)
         PickRow("ملف الموسيقى", vm.musicName, if (vm.music == null) "اختيار ملف موسيقى" else "تغيير ملف الموسيقى", pickMusic)
@@ -174,6 +174,36 @@ fun TrimNormalScreen(vm: AppVm) {
             SecondaryButton("معاينة المقطع المحدد") { previewEnd = end; ps.seekTo(start); ps.player.play() }
             PrimaryButton("بدء القص", enabled = end - start >= 200) {
                 startJob(vm, ctx, Job.VideoCut(vm.video!!, listOf(Seg(start, end))), Screen.TrimNormal)
+            }
+        }
+    }
+}
+
+@Composable
+fun EchoRangeScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    val ps = rememberPState(vm.video)
+    var start by remember { mutableLongStateOf(0L) }
+    var end by remember { mutableLongStateOf(0L) }
+    val fx = remember { FxParams().also { it.echoOn = true; it.echoMix = 0.5f; it.echoDelayMs = 300f; it.echoFeedback = 0.35f } }
+    LaunchedEffect(ps?.dur) { if (ps != null && ps.dur > 0 && end == 0L) end = ps.dur }
+    Page("صدى على جزء من الصوت", { vm.pop() }) {
+        VideoInput(vm)
+        if (ps != null) {
+            VideoSurface(ps)
+            PlayerControls(ps)
+            SecondaryButton("تحديد بداية الصدى من الموضع الحالي") {
+                if (ps.pos < end - 100) start = ps.pos.coerceAtLeast(0)
+            }
+            SecondaryButton("تحديد نهاية الصدى من الموضع الحالي") {
+                if (ps.pos > start + 100) end = if (ps.dur > 0) ps.pos.coerceAtMost(ps.dur) else ps.pos
+            }
+            LabeledSlider("شدة الصدى", fx.echoMix, 0f..1f, 0.05f, ::pct) { fx.echoMix = it; fx.touch() }
+            LabeledSlider("زمن الصدى", fx.echoDelayMs, 80f..800f, 20f, { "${it.toInt()} ملّي ثانية" }) { fx.echoDelayMs = it; fx.touch() }
+            LabeledSlider("تكرار الصدى", fx.echoFeedback, 0f..0.8f, 0.05f, ::pct) { fx.echoFeedback = it; fx.touch() }
+            InfoCard("الصدى من ${spoken(start)} إلى ${spoken(end)}. باقي الصوت يبقى كما هو.")
+            PrimaryButton("بدء الصدى", enabled = vm.video != null && end - start >= 200) {
+                startJob(vm, ctx, Job.EchoRange(vm.video!!, start, end, fx.copy()), Screen.EchoRange)
             }
         }
     }

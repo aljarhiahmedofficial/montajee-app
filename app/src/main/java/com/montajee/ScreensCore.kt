@@ -43,6 +43,8 @@ import androidx.core.net.toUri
 import java.io.File
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
 
 @Composable
 fun PermissionsScreen(vm: AppVm) {
@@ -91,6 +93,10 @@ fun WelcomeScreen(vm: AppVm, activity: ComponentActivity) {
             activity.getSharedPreferences("montajee", Context.MODE_PRIVATE).edit().putBoolean("onboarded", true).apply()
             vm.goHome()
         }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { vm.push(Screen.About) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("حول التطبيق", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -113,7 +119,7 @@ fun SectionCard(title: String, desc: String = "", onClick: () -> Unit) {
 
 @Composable
 fun HomeScreen(vm: AppVm) {
-    Page("الرئيسية", null) {
+    Page("", null) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             LogoMark(96.dp)
             BrandName(large = false)
@@ -133,6 +139,7 @@ fun VideoSectionScreen(vm: AppVm) {
         SectionCard("قص الفيديو", "أجزاء أو مقطع محدد") { vm.push(Screen.TrimMenu) }
         SectionCard("دمج الفيديوهات", "مقاطع متعددة في ملف واحد") { vm.push(Screen.MergeVideos) }
         SectionCard("إزالة الصمت", "حذف فترات الهدوء") { vm.push(Screen.SilenceSetup) }
+        SectionCard("صدى على جزء من الصوت", "صدى أو ريفرب لمقطع محدد") { vm.push(Screen.EchoRange) }
         SectionCard("إزالة الضوضاء من الفيديو", "تنظيف صوت الفيديو") { vm.push(Screen.VideoDenoiseSetup) }
         SectionCard("استخراج الصوت من الفيديو", "ملف صوتي مستقل") { vm.push(Screen.ExtractAudio) }
         SectionCard("تصدير الفيديو النهائي", "العنوان والجودة والدقة") { vm.push(Screen.ExportSetup) }
@@ -239,7 +246,7 @@ fun VideoPreviewScreen(vm: AppVm) {
     }
 }
 
-val videoScreens = setOf(Screen.MergeVideos, Screen.MixSetup, Screen.TrimRegions, Screen.TrimNormal, Screen.SilenceSetup, Screen.VideoDenoiseSetup, Screen.ExtractAudio, Screen.ExportSetup)
+val videoScreens = setOf(Screen.EchoRange, Screen.MergeVideos, Screen.MixSetup, Screen.TrimRegions, Screen.TrimNormal, Screen.SilenceSetup, Screen.VideoDenoiseSetup, Screen.ExtractAudio, Screen.ExportSetup)
 
 @Composable
 fun AudioPreviewScreen(vm: AppVm) {
@@ -266,6 +273,22 @@ fun AudioPreviewScreen(vm: AppVm) {
 }
 
 @Composable
+fun AboutScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    val licence = remember {
+        try { ctx.resources.openRawResource(R.raw.lame_lgpl).bufferedReader().use { it.readText() } } catch (e: Exception) { "" }
+    }
+    Page("حول التطبيق", { vm.pop() }) {
+        InfoCard("منتاجي ${Updater.installedVersion(ctx)}")
+        InfoCard("تم تطوير التطبيق بواسطة الجارحي")
+        SectionTitle("تراخيص المكتبات")
+        Text("يستخدم التطبيق مكتبة LAME لترميز MP3 برخصة LGPL 2.1. النص الكامل أدناه.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(licence, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 fun SettingsScreen(vm: AppVm) {
     val ctx = LocalContext.current
     Page("الإعدادات", { vm.pop() }) {
@@ -288,7 +311,6 @@ fun SettingsScreen(vm: AppVm) {
             InfoCard(CrashReporter.summary(ctx))
         }
         InfoCard("التطبيق يتحقق من التحديثات من هنا وعند الفتح. لن يزعجك أي تنبيه بعد اختيار «لاحقًا» لنفس الإصدار.")
-        InfoCard("يستخدم التطبيق مكتبة LAME مفتوحة المصدر لترميز MP3 برخصة LGPL، ونص الترخيص مرفق داخل التطبيق.")
         SectionCard("تواصل معنا") {
             val wa = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/201007923815"))
             try {

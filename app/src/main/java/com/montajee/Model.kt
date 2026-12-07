@@ -56,6 +56,8 @@ sealed interface Job {
     /** Join several clips in order into one file, normalised to the first clip's size. */
     data class Merge(val clips: List<Uri>) : Job
     data class ConvertAudio(val audio: Uri, val params: ConvertParams, val name: String) : Job
+    /** Echo/reverb on one marked range of a video's audio; the rest stays untouched. */
+    data class EchoRange(val video: Uri, val startMs: Long, val endMs: Long, val fx: FxParams) : Job
 }
 
 sealed interface JobUi {

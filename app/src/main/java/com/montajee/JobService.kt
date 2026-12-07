@@ -123,6 +123,7 @@ class JobService : Service() {
         is Job.SaveAudio -> "جارٍ حفظ الصوت"
         is Job.Merge -> "جارٍ دمج الفيديوهات"
         is Job.ConvertAudio -> "جارٍ تحويل الصيغة"
+        is Job.EchoRange -> "جارٍ تطبيق الصدى"
         is Job.VideoDenoise -> "جارٍ إزالة الضوضاء من الفيديو"
         is Job.AudioDenoise -> "جارٍ إزالة الضوضاء من الصوت"
         is Job.ImageToVideo -> "جارٍ تحويل الصوت إلى فيديو"
@@ -161,6 +162,7 @@ class JobService : Service() {
                 is Job.ImageToVideo -> runImageToVideo(job)
                 is Job.Merge -> runMerge(job)
                 is Job.ConvertAudio -> runConvert(job)
+                is Job.EchoRange -> runEchoRange(job)
             }
         } catch (e: Throwable) {
             CrashReporter.log(this, "job:$label", e)
@@ -260,6 +262,34 @@ class JobService : Service() {
                 Bus.job.value = JobUi.Running(label, 0)
                 try { runVideoCut(j.video, keep, Kind.VIDEO, note) } catch (e: Exception) { fail("تعذّر بدء القص (${e.javaClass.simpleName}).") }
             }
+        }
+    }
+
+    // ---------- echo on one range ----------
+
+    private fun runEchoRange(j: Job.EchoRange) {
+        if (hasAudioTrack(this, j.video) == false) { fail("هذا الفيديو لا يحتوي على صوت."); return }
+        val dur = readDurationMs(this, j.video)
+        val s = j.startMs.coerceAtLeast(0)
+        val e = if (dur > 0) j.endMs.coerceAtMost(dur) else j.endMs
+        if (e - s < 100) { fail("المقطع المحدد قصير جدًا. وسّع البداية والنهاية."); return }
+        val info = readVideoInfo(this, j.video)
+        val items = ArrayList<EditedMediaItem>()
+        if (s > 50) items.add(clipped(j.video, Seg(0, s), true))
+        val mid = EditedMediaItem.Builder(
+            MediaItem.Builder().setUri(j.video).setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(s).setEndPositionMs(e).build()
+            ).build()
+        ).setRemoveVideo(true)
+            .setEffects(Effects(listOf(FxProcessor(j.fx.copy(), true)), emptyList())).build()
+        items.add(mid)
+        if (dur > 0 && dur - e > 50) items.add(clipped(j.video, Seg(e, dur), true))
+        val audioSeq = EditedMediaItemSequence.Builder(items).build()
+        val videoSeq = EditedMediaItemSequence.Builder(EditedMediaItem.Builder(MediaItem.fromUri(j.video)).build()).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(videoSeq, audioSeq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "الصدى من ${s / 1000} إلى ${e / 1000} ثانية، وباقي الصوت كما هو.")
+            finish("اكتمل الصدى", "افتح منتاجي لمعاينة النتيجة")
         }
     }
 

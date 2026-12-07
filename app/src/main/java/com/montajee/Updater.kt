@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 data class UpdateInfo(val version: String, val notes: String, val apkUrl: String, val size: Long)
 
@@ -186,6 +187,11 @@ fun UpdateOverlay(vm: AppVm, ctx: Context) {
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 Text("الإصدار ${info.version}", style = MaterialTheme.typography.titleMedium)
+                if (info.size > 0) {
+                    val mb = String.format(Locale.US, "%.1f", info.size / 1048576.0)
+                    Text("حجم التحديث: $mb ميجا", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Spacer(Modifier.height(8.dp))
                 if (vm.updateDownloading) {
                     Text(

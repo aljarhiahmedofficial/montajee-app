@@ -97,17 +97,27 @@ class DenoiseEngine(private val params: DenoiseParams, private val sampleRate: I
     private fun processFrame(c: Chan, strength: Float) {
         for (i in 0 until n) { c.re[i] = c.inBuf[i] * win[i]; c.im[i] = 0f }
         fft(c.re, c.im, false)
-        val alpha = 1.5f + 4.5f * strength
-        val gMin = 10f.pow(-(6f + 24f * strength) / 20f)
+        // Over-subtraction grows with strength but stays inside the range where speech survives.
+        val alpha = 1.2f + 2.3f * strength
+        val gMin = 10f.pow(-(8f + 18f * strength) / 20f)
+        val xiMin = 10f.pow(-25f / 20f)
         for (k in 0 until bins) {
             val p = c.re[k] * c.re[k] + c.im[k] * c.im[k]
-            c.pow[k] = if (c.frames == 0) p else 0.65f * c.pow[k] + 0.35f * p
+            c.pow[k] = if (c.frames == 0) p else 0.6f * c.pow[k] + 0.4f * p
             if (c.frames == 0) c.noise[k] = p
             else {
-                c.noise[k] = if (c.pow[k] < c.noise[k]) c.pow[k] else c.noise[k] * 1.003f
+                // Track the noise floor: follow it down at once, let it rise slowly.
+                c.noise[k] = if (c.pow[k] < c.noise[k]) 0.65f * c.noise[k] + 0.35f * c.pow[k] else c.noise[k] * 1.005f
             }
-            val snrTerm = c.noise[k] * alpha / (c.pow[k] + 1e-12f)
-            var gg = 1f - snrTerm
+            val noise = c.noise[k] * alpha + 1e-12f
+            val gamma = c.pow[k] / noise
+            // Decision-directed a-priori SNR: the gain from the previous frame feeds back into this
+            // one, which removes most of the musical noise a plain subtraction leaves behind.
+            val prevG = c.gPrev[k]
+            val xi = (0.65f * prevG * prevG * c.pow[k] / noise + 0.35f * max(gamma - 1f, 0f))
+                .coerceAtLeast(xiMin)
+            var gg = xi / (1f + xi)
+            if (gg > 1f) gg = 1f
             if (gg < gMin) gg = gMin
             // temporal smoothing: fast attack (speech onset), slower release
             val prev = c.gPrev[k]
@@ -115,9 +125,11 @@ class DenoiseEngine(private val params: DenoiseParams, private val sampleRate: I
             c.gPrev[k] = gg
             c.g[k] = gg
         }
-        // frequency smoothing
+        // frequency smoothing: wider at high strength, which hides what is left of the musical noise
+        val side = 0.18f + 0.22f * strength
+        val mid = 1f - 2f * side
         for (k in 1 until bins - 1) {
-            val s = 0.25f * c.g[k - 1] + 0.5f * c.g[k] + 0.25f * c.g[k + 1]
+            val s = side * c.g[k - 1] + mid * c.g[k] + side * c.g[k + 1]
             c.re[k] *= s; c.im[k] *= s
         }
         c.re[0] *= c.g[0]; c.im[0] *= c.g[0]
