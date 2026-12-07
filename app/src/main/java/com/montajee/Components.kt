@@ -72,6 +72,16 @@ fun spoken(ms: Long): String {
 }
 
 @Composable
+fun rememberMultiPicker(mimes: Array<String>, onPicked: (List<Uri>) -> Unit): () -> Unit {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val l = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { try { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {} }
+        if (uris.isNotEmpty()) onPicked(uris)
+    }
+    return { l.launch(mimes) }
+}
+
+@Composable
 fun rememberPicker(mimes: Array<String>, onPicked: (Uri, String) -> Unit): () -> Unit {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val l = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

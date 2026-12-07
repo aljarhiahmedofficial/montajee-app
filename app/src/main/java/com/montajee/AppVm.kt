@@ -16,6 +16,7 @@ sealed interface Screen {
     data object VideoSection : Screen
     data object AudioSection : Screen
     data object MixSetup : Screen
+    data object MergeVideos : Screen
     data object TrimMenu : Screen
     data object TrimRegions : Screen
     data object TrimNormal : Screen
@@ -43,6 +44,7 @@ class AppVm : ViewModel() {
     var audioName by mutableStateOf<String?>(null)
     var music by mutableStateOf<Uri?>(null)
     var musicName by mutableStateOf<String?>(null)
+    var mergeClips by mutableStateOf<List<Uri>>(emptyList())
     var image by mutableStateOf<Uri?>(null)
     var imageName by mutableStateOf<String?>(null)
 

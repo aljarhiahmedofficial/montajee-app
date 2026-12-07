@@ -52,6 +52,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.VideoSection -> "منتج الفيديو"
         Screen.AudioSection -> "منتج الصوت"
         Screen.MixSetup -> "خلفية صوتية"
+        Screen.MergeVideos -> "دمج الفيديوهات"
         Screen.TrimMenu -> "قائمة القص"
         Screen.TrimRegions -> "قص أجزاء"
         Screen.TrimNormal -> "قص عادي"
@@ -80,6 +81,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.VideoSection -> VideoSectionScreen(vm)
         Screen.AudioSection -> AudioSectionScreen(vm)
         Screen.MixSetup -> MixScreen(vm)
+        Screen.MergeVideos -> MergeScreen(vm)
         Screen.TrimMenu -> TrimMenuScreen(vm)
         Screen.TrimRegions -> TrimRegionsScreen(vm)
         Screen.TrimNormal -> TrimNormalScreen(vm)

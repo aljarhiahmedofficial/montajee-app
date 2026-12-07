@@ -57,6 +57,31 @@ fun MixScreen(vm: AppVm) {
 }
 
 @Composable
+fun MergeScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    val pick = rememberMultiPicker(arrayOf("video/*")) { uris ->
+        vm.mergeClips = vm.mergeClips + uris.filter { u -> vm.mergeClips.none { it == u } }
+    }
+    Page("دمج الفيديوهات", { vm.pop() }) {
+        PrimaryButton(if (vm.mergeClips.isEmpty()) "اختيار الفيديوهات" else "إضافة فيديوهات أخرى") { pick() }
+        vm.mergeClips.forEachIndexed { i, u ->
+            Text("المقطع ${i + 1}: ${displayName(ctx, u)}", style = MaterialTheme.typography.bodyLarge)
+            if (i > 0) SecondaryButton("تحريك المقطع ${i + 1} لأعلى") {
+                val l = vm.mergeClips.toMutableList(); val x = l.removeAt(i); l.add(i - 1, x); vm.mergeClips = l
+            }
+            if (i < vm.mergeClips.lastIndex) SecondaryButton("تحريك المقطع ${i + 1} لأسفل") {
+                val l = vm.mergeClips.toMutableList(); val x = l.removeAt(i); l.add(i + 1, x); vm.mergeClips = l
+            }
+            SecondaryButton("حذف المقطع ${i + 1}") { vm.mergeClips = vm.mergeClips.filterIndexed { j, _ -> j != i } }
+        }
+        if (vm.mergeClips.isNotEmpty()) InfoCard("يُدمجون بالترتيب أعلاه، ويُوحَّد الحجم على أول مقطع.")
+        PrimaryButton("بدء الدمج", enabled = vm.mergeClips.size >= 2) {
+            startJob(vm, ctx, Job.Merge(vm.mergeClips), Screen.MergeVideos)
+        }
+    }
+}
+
+@Composable
 fun TrimMenuScreen(vm: AppVm) {
     Page("قص الفيديو", { vm.pop() }) {
         PrimaryButton("قص أجزاء من الفيديو فقط") { vm.push(Screen.TrimRegions) }

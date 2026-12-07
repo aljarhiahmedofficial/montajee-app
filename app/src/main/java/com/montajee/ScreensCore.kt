@@ -127,6 +127,7 @@ fun VideoSectionScreen(vm: AppVm) {
         if (vm.video != null) InfoCard("الفيديو الحالي: ${vm.videoName}")
         SectionCard("إضافة خلفية صوتية", "موسيقى مع الفيديو") { vm.push(Screen.MixSetup) }
         SectionCard("قص الفيديو", "أجزاء أو مقطع محدد") { vm.push(Screen.TrimMenu) }
+        SectionCard("دمج الفيديوهات", "مقاطع متعددة في ملف واحد") { vm.push(Screen.MergeVideos) }
         SectionCard("إزالة الصمت", "حذف فترات الهدوء") { vm.push(Screen.SilenceSetup) }
         SectionCard("إزالة الضوضاء من الفيديو", "تنظيف صوت الفيديو") { vm.push(Screen.VideoDenoiseSetup) }
         SectionCard("استخراج الصوت من الفيديو", "ملف صوتي مستقل") { vm.push(Screen.ExtractAudio) }
@@ -228,7 +229,7 @@ fun VideoPreviewScreen(vm: AppVm) {
     }
 }
 
-val videoScreens = setOf(Screen.MixSetup, Screen.TrimRegions, Screen.TrimNormal, Screen.SilenceSetup, Screen.VideoDenoiseSetup, Screen.ExtractAudio, Screen.ExportSetup)
+val videoScreens = setOf(Screen.MergeVideos, Screen.MixSetup, Screen.TrimRegions, Screen.TrimNormal, Screen.SilenceSetup, Screen.VideoDenoiseSetup, Screen.ExtractAudio, Screen.ExportSetup)
 
 @Composable
 fun AudioPreviewScreen(vm: AppVm) {
@@ -277,5 +278,13 @@ fun SettingsScreen(vm: AppVm) {
             InfoCard(CrashReporter.summary(ctx))
         }
         InfoCard("التطبيق يتحقق من التحديثات من هنا وعند الفتح. لن يزعجك أي تنبيه بعد اختيار «لاحقًا» لنفس الإصدار.")
+        SectionCard("تواصل معنا") {
+            val wa = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/201007923815"))
+            try {
+                ctx.startActivity(wa)
+            } catch (e: Exception) {
+                try { ctx.startActivity(android.content.Intent.createChooser(wa, "فتح الرابط")) } catch (_: Exception) {}
+            }
+        }
     }
 }

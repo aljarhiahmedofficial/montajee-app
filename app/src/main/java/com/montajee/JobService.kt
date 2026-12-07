@@ -121,6 +121,7 @@ class JobService : Service() {
         is Job.AudioFx -> "جارٍ تطبيق الصدى والترددات"
         is Job.AudioCut -> "جارٍ معالجة الصوت"
         is Job.SaveAudio -> "جارٍ حفظ الصوت"
+        is Job.Merge -> "جارٍ دمج الفيديوهات"
         is Job.VideoDenoise -> "جارٍ إزالة الضوضاء من الفيديو"
         is Job.AudioDenoise -> "جارٍ إزالة الضوضاء من الصوت"
         is Job.ImageToVideo -> "جارٍ تحويل الصوت إلى فيديو"
@@ -157,6 +158,7 @@ class JobService : Service() {
                 is Job.VideoDenoise -> runVideoDenoise(job)
                 is Job.AudioDenoise -> runAudioDenoise(job)
                 is Job.ImageToVideo -> runImageToVideo(job)
+                is Job.Merge -> runMerge(job)
             }
         } catch (e: Throwable) {
             CrashReporter.log(this, "job:$label", e)
@@ -256,6 +258,34 @@ class JobService : Service() {
                 Bus.job.value = JobUi.Running(label, 0)
                 try { runVideoCut(j.video, keep, Kind.VIDEO, note) } catch (e: Exception) { fail("تعذّر بدء القص (${e.javaClass.simpleName}).") }
             }
+        }
+    }
+
+    // ---------- merge ----------
+
+    private fun runMerge(j: Job.Merge) {
+        if (j.clips.size < 2) { fail("اختر مقطعين على الأقل."); return }
+        val first = readVideoInfo(this, j.clips.first())
+        val w = first?.width ?: 1920
+        val h = first?.height ?: 1080
+        var anyAudio = false
+        var anySilent = false
+        val items = j.clips.mapIndexed { idx, u ->
+            val info = if (idx == 0) first else readVideoInfo(this, u)
+            when (hasAudioTrack(this, u)) { false -> anySilent = true; true -> anyAudio = true; null -> anyAudio = true }
+            val vfx = mutableListOf<Effect>()
+            if (info != null && (info.width != w || info.height != h)) {
+                vfx += Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT)
+            }
+            EditedMediaItem.Builder(MediaItem.fromUri(u)).setEffects(Effects(emptyList(), vfx)).build()
+        }
+        val cb = Composition.Builder(EditedMediaItemSequence.Builder(items).build())
+        // A clip without sound would otherwise break the join; fill it with silence.
+        if (anySilent && anyAudio) cb.experimentalSetForceAudioTrack(true)
+        val out = newOut("mp4")
+        startTransformer(cb.build(), out, intermediateEncoder(first), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO)
+            finish("اكتمل الدمج", "افتح منتاجي لمعاينة النتيجة")
         }
     }
 

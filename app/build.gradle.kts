@@ -61,5 +61,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
+    // Pure-Java LAME port: MP3 encoding without NDK. LGPL, licence text in Settings.
+    implementation(files("libs/jump3r-1.0.5.jar"))
     testImplementation("junit:junit:4.13.2")
 }
