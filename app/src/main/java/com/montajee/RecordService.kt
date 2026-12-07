@@ -56,9 +56,15 @@ class RecordService : Service() {
         }
         ensureChannel()
         val n = notification("جارٍ تسجيل الصوت")
-        if (Build.VERSION.SDK_INT >= 30) {
-            ServiceCompat.startForeground(this, NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else startForeground(NOTIF_ID, n)
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                ServiceCompat.startForeground(this, NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else startForeground(NOTIF_ID, n)
+        } catch (e: Exception) {
+            Bus.rec.value = RecUi.Failed("تعذّر بدء التسجيل في الخلفية على هذا الجهاز.")
+            try { stopSelf() } catch (_: Exception) {}
+            return
+        }
 
         val ch = if (s.stereo) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
         val chCount = if (s.stereo) 2 else 1
@@ -171,7 +177,11 @@ class RecordService : Service() {
         fun start(ctx: Context, s: RecSettings) {
             settings = s
             Bus.rec.value = RecUi.Recording(0, 0f, false)
-            ctx.startForegroundService(Intent(ctx, RecordService::class.java).setAction(ACTION_START))
+            try {
+                ctx.startForegroundService(Intent(ctx, RecordService::class.java).setAction(ACTION_START))
+            } catch (e: Exception) {
+                Bus.rec.value = RecUi.Failed("تعذّر بدء التسجيل. افتح التطبيق وحاول مرة أخرى.")
+            }
         }
         fun pause(ctx: Context) { ctx.startService(Intent(ctx, RecordService::class.java).setAction(ACTION_PAUSE)) }
         fun resume(ctx: Context) { ctx.startService(Intent(ctx, RecordService::class.java).setAction(ACTION_RESUME)) }

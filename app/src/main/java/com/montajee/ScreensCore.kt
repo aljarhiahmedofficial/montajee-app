@@ -94,7 +94,7 @@ fun WelcomeScreen(vm: AppVm, activity: ComponentActivity) {
 }
 
 @Composable
-private fun SectionCard(title: String, desc: String, onClick: () -> Unit) {
+fun SectionCard(title: String, desc: String, onClick: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, Teal.copy(alpha = 0.35f)),
@@ -121,8 +121,7 @@ fun HomeScreen(vm: AppVm) {
         SectionCard("قسم الصوت", "صدى وترددات، قص الصوت، تسجيل الصوت، إزالة الضوضاء، وتحويل الصوت إلى فيديو") {
             vm.push(Screen.AudioSection)
         }
-        Text("تم تطوير التطبيق بواسطة الجارحي", style = MaterialTheme.typography.bodyMedium, color = Lavender,
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp), textAlign = TextAlign.Center)
+        SectionCard("الإعدادات", "تحديث التطبيق ومعلومات الإصدار") { vm.push(Screen.Settings) }
     }
 }
 
@@ -153,7 +152,12 @@ fun AudioSectionScreen(vm: AppVm) {
 
 fun startJob(vm: AppVm, ctx: Context, job: Job, retry: Screen) {
     vm.retry = retry
-    JobService.start(ctx, job)
+    try {
+        JobService.start(ctx, job)
+    } catch (e: Throwable) {
+        CrashReporter.log(ctx, "startJob", e)
+        Bus.job.value = JobUi.Failed("تعذّر بدء المعالجة (${e.javaClass.simpleName}). أرسل تقرير الخطأ من الإعدادات.")
+    }
     vm.push(Screen.Progress)
 }
 
@@ -239,5 +243,31 @@ fun AudioPreviewScreen(vm: AppVm) {
         SecondaryButton("إعادة الإنشاء") { vm.retry?.let { vm.goTo(Screen.Home, if (it in videoScreens) Screen.VideoSection else Screen.AudioSection, it) } ?: vm.pop() }
         SecondaryButton("بدء عملية أخرى") { vm.startOver(); vm.goTo(Screen.Home, Screen.AudioSection) }
         SecondaryButton("إلغاء والعودة إلى الرئيسية") { vm.goHome() }
+    }
+}
+
+@Composable
+fun SettingsScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    Page("الإعدادات", { vm.pop() }) {
+        InfoCard("إصدار التطبيق المثبت: ${Updater.installedVersion(ctx)}")
+        SectionCard("تحقق من التحديث", "معرفة إن كان هناك إصدار أحدث من منتاجي وتنزيله") {
+            vm.checkUpdate(ctx, true)
+        }
+        if (vm.updateChecking) {
+            Text("جارٍ التحقق من التحديث…", style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        if (vm.updateStatus.isNotEmpty()) {
+            Text(vm.updateStatus, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        if (CrashReporter.hasReport(ctx)) {
+            SectionCard("إرسال تقرير الخطأ", "مشاركة آخر تقرير خطأ مع المطوّر لمساعدتنا في الإصلاح") {
+                CrashReporter.share(ctx)
+            }
+            InfoCard(CrashReporter.summary(ctx))
+        }
+        InfoCard("التطبيق يتحقق من التحديثات من هنا وعند الفتح. لن يزعجك أي تنبيه بعد اختيار «لاحقًا» لنفس الإصدار.")
     }
 }

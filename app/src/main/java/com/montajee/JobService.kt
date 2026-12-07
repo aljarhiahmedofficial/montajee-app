@@ -116,8 +116,8 @@ class JobService : Service() {
     private fun run(job: Job) {
         cancelled = false
         label = labelOf(job)
-        goForeground(buildNotification(label, 0, true))
         Bus.job.value = JobUi.Running(label, 0)
+        if (!goForeground(buildNotification(label, 0, true))) return
         try {
             when (job) {
                 is Job.Mix -> runMix(job)
@@ -132,7 +132,8 @@ class JobService : Service() {
                 is Job.ImageToVideo -> runImageToVideo(job)
             }
         } catch (e: Exception) {
-            fail("تعذّر بدء المعالجة (${e.javaClass.simpleName}). جرّب ملفًا آخر.")
+            CrashReporter.log(this, "job:$label", e)
+            fail("تعذّر إتمام المعالجة (${e.javaClass.simpleName}). جرّب ملفًا آخر أو أرسل تقرير الخطأ من الإعدادات.")
         }
     }
 
@@ -487,11 +488,18 @@ class JobService : Service() {
             .build()
     }
 
-    private fun goForeground(n: Notification) {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val type = if (Build.VERSION.SDK_INT >= 35) 0x00002000 else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            ServiceCompat.startForeground(this, NOTIF_ID, n, type)
-        } else startForeground(NOTIF_ID, n)
+    private fun goForeground(n: Notification): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val type = if (Build.VERSION.SDK_INT >= 35) 0x00002000 else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ServiceCompat.startForeground(this, NOTIF_ID, n, type)
+            } else startForeground(NOTIF_ID, n)
+            true
+        } catch (e: Exception) {
+            Bus.job.value = JobUi.Failed("تعذّر تشغيل المعالجة في الخلفية على هذا الجهاز. جرّب إبقاء التطبيق مفتوحًا.")
+            try { stopSelf() } catch (_: Exception) {}
+            false
+        }
     }
 
     private fun notify(n: Notification) = getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n)
@@ -508,7 +516,12 @@ class JobService : Service() {
             if (Bus.job.value is JobUi.Running) return
             Bus.pending = job
             Bus.job.value = JobUi.Running("جارٍ التحضير", 0)
-            ctx.startForegroundService(Intent(ctx, JobService::class.java).setAction(ACTION_RUN))
+            try {
+                ctx.startForegroundService(Intent(ctx, JobService::class.java).setAction(ACTION_RUN))
+            } catch (e: Exception) {
+                Bus.pending = null
+                Bus.job.value = JobUi.Failed("تعذّر بدء المعالجة. افتح التطبيق وحاول مرة أخرى.")
+            }
         }
 
         fun cancel(ctx: Context) {

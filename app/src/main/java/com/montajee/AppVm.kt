@@ -31,6 +31,7 @@ sealed interface Screen {
     data object Progress : Screen
     data object VideoPreview : Screen
     data object AudioPreview : Screen
+    data object Settings : Screen
 }
 
 class AppVm : ViewModel() {
@@ -73,6 +74,62 @@ class AppVm : ViewModel() {
         val p = resultPath ?: return
         audio = Uri.fromFile(File(p)); audioName = "نتيجة العملية السابقة"
     }
+    var updateInfo by mutableStateOf<UpdateInfo?>(null)
+    var updateDownloading by mutableStateOf(false)
+    var updateProgress by mutableIntStateOf(0)
+    var updateChecking by mutableStateOf(false)
+    var updateStatus by mutableStateOf("")
+    private var updateFile: java.io.File? = null
+
+    fun checkUpdate(ctx: android.content.Context, force: Boolean) {
+        if (updateChecking || updateDownloading) return
+        updateChecking = true
+        if (force) updateStatus = ""
+        Updater.check(ctx, force) { info, wasForced ->
+            updateChecking = false
+            if (info == null) {
+                if (wasForced) updateStatus = "أنت على أحدث إصدار من منتاجي."
+            } else if (wasForced || Updater.skipped(ctx) != info.version) {
+                updateStatus = ""
+                updateInfo = info
+            }
+        }
+    }
+
+    fun startUpdate(ctx: android.content.Context) {
+        val info = updateInfo ?: return
+        val existing = updateFile
+        if (existing != null && existing.exists()) {
+            if (Updater.canInstall(ctx)) {
+                Updater.install(ctx, existing)
+            } else {
+                updateStatus = "لإكمال التثبيت: فعّل السماح بتثبيت التطبيقات في الإعدادات التي ستُفتح الآن، ثم ارجع واضغط «تحديث الآن»."
+                Updater.openInstallSettings(ctx)
+            }
+            return
+        }
+        updateDownloading = true
+        updateProgress = 0
+        updateStatus = ""
+        Updater.download(ctx, info, onProgress = { p -> updateProgress = p }, onDone = { file ->
+            updateDownloading = false
+            updateFile = file
+            if (file == null) {
+                updateStatus = "تعذر تنزيل التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
+            } else if (Updater.canInstall(ctx)) {
+                Updater.install(ctx, file)
+            } else {
+                updateStatus = "لإكمال التثبيت: فعّل السماح بتثبيت التطبيقات في الإعدادات التي ستُفتح الآن، ثم ارجع واضغط «تحديث الآن»."
+                Updater.openInstallSettings(ctx)
+            }
+        })
+    }
+
+    fun laterUpdate(ctx: android.content.Context) {
+        updateInfo?.let { Updater.skip(ctx, it.version) }
+        updateInfo = null
+    }
+
     fun startOver() {
         video = null; videoName = null; audio = null; audioName = null
         music = null; musicName = null; image = null; imageName = null

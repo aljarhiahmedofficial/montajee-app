@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 
 class MainActivity : ComponentActivity() {
@@ -20,6 +22,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        CrashReporter.init(this)
         if (vm.stack.isEmpty()) {
             val onboarded = getSharedPreferences("montajee", Context.MODE_PRIVATE).getBoolean("onboarded", false)
             vm.push(if (onboarded) Screen.Home else Screen.Permissions)
@@ -40,9 +43,36 @@ private fun Modifier_unused() {}
 @Composable
 fun Root(vm: AppVm, activity: ComponentActivity) {
     val top = vm.stack.lastOrNull() ?: Screen.Home
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { vm.checkUpdate(ctx, false) }
+    CrashReporter.lastScreen = when (top) {
+        Screen.Permissions -> "الأذونات"
+        Screen.Welcome -> "الترحيب"
+        Screen.Home -> "الرئيسية"
+        Screen.VideoSection -> "قسم الفيديو"
+        Screen.AudioSection -> "قسم الصوت"
+        Screen.MixSetup -> "خلفية صوتية"
+        Screen.TrimMenu -> "قائمة القص"
+        Screen.TrimRegions -> "قص أجزاء"
+        Screen.TrimNormal -> "قص عادي"
+        Screen.SilenceSetup -> "إزالة الصمت"
+        Screen.VideoDenoiseSetup -> "إزالة ضوضاء الفيديو"
+        Screen.ExtractAudio -> "استخراج الصوت"
+        Screen.ExportSetup -> "التصدير"
+        Screen.FxSetup -> "صدى وترددات"
+        Screen.AudioTrim -> "قص الصوت"
+        Screen.Recorder -> "التسجيل"
+        Screen.AudioDenoiseSetup -> "إزالة ضوضاء الصوت"
+        Screen.ImageToVideoSetup -> "صوت إلى فيديو"
+        Screen.Progress -> "المعالجة"
+        Screen.VideoPreview -> "معاينة الفيديو"
+        Screen.AudioPreview -> "معاينة الصوت"
+        Screen.Settings -> "الإعدادات"
+    }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
     }
+    Box(Modifier.fillMaxSize()) {
     when (top) {
         Screen.Permissions -> PermissionsScreen(vm)
         Screen.Welcome -> WelcomeScreen(vm, activity)
@@ -65,5 +95,8 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Progress -> ProgressScreen(vm, activity)
         Screen.VideoPreview -> VideoPreviewScreen(vm)
         Screen.AudioPreview -> AudioPreviewScreen(vm)
+        Screen.Settings -> SettingsScreen(vm)
+    }
+        UpdateOverlay(vm, ctx)
     }
 }
