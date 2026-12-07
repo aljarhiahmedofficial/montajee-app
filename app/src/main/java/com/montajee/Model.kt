@@ -66,6 +66,8 @@ sealed interface JobUi {
 /** Process-wide bridge between the services and the UI (both run in the same process). */
 object Bus {
     val job = MutableStateFlow<JobUi>(JobUi.Idle)
+    /** false when the device refused a foreground service and the job runs only while the app is open. */
+    val fgsOk = MutableStateFlow(true)
     @Volatile var pending: Job? = null
 
     val rec = MutableStateFlow<RecUi>(RecUi.Idle)

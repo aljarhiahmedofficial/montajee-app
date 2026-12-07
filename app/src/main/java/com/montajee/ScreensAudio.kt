@@ -146,7 +146,7 @@ fun ImageToVideoScreen(vm: AppVm) {
         PickRow("الصورة", vm.imageName, if (vm.image == null) "اختيار صورة" else "تغيير الصورة", pickImg)
         AudioInput(vm)
         ChoiceGroup("أبعاد الفيديو", sizes, size, { it.first }) { size = it }
-        InfoCard("ستظهر الصورة كاملة طوال مدة الملف الصوتي، مع إضافة حواف سوداء إن اختلفت نسبة أبعادها.")
+        InfoCard("الصورة تظهر كاملة طوال مدة الصوت.")
         PrimaryButton("إنشاء الفيديو", enabled = vm.image != null && vm.audio != null) {
             startJob(vm, ctx, Job.ImageToVideo(vm.image!!, vm.audio!!, size.second.first, size.second.second), Screen.ImageToVideoSetup)
         }
@@ -202,7 +202,7 @@ fun RecorderScreen(vm: AppVm) {
                 LabeledSlider("تضخيم الصوت", gain, 0.5f..4f, 0.1f, { "%.1f×".format(it) }) { gain = it }
                 SwitchRow("تقليل الضوضاء من المايكروفون (إن كان مدعومًا)", ns) { ns = it }
                 SwitchRow("ضبط مستوى الصوت تلقائيًا", agc) { agc = it }
-                InfoCard("يُحفظ التسجيل بصيغة WAV غير مضغوطة بجودة عالية، ويمكنك بعده تحويله إلى M4A أو تطبيق ميزات أخرى عليه.")
+                InfoCard("يُحفظ WAV بجودة عالية.")
                 PrimaryButton("بدء التسجيل") { perm.launch(Manifest.permission.RECORD_AUDIO) }
             }
         }

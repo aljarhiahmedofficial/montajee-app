@@ -63,6 +63,18 @@ fun readVideoInfo(ctx: Context, uri: Uri): VideoInfo? {
     } catch (e: Exception) { null } finally { try { r.release() } catch (_: Exception) {} }
 }
 
+fun hasAudioTrack(ctx: Context, uri: Uri): Boolean? {
+    val r = MediaMetadataRetriever()
+    return try {
+        r.setDataSource(ctx, uri)
+        when (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)) {
+            "yes" -> true
+            "no" -> false
+            else -> null
+        }
+    } catch (e: Exception) { null } finally { try { r.release() } catch (_: Exception) {} }
+}
+
 fun readDurationMs(ctx: Context, uri: Uri): Long {
     val r = MediaMetadataRetriever()
     return try {
@@ -76,6 +88,7 @@ class JobService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
+    @Volatile private var noFgs = false
     private var outFile: File? = null
     private var polling = false
     @Volatile private var cancelled = false
@@ -116,8 +129,22 @@ class JobService : Service() {
     private fun run(job: Job) {
         cancelled = false
         label = labelOf(job)
+        Bus.fgsOk.value = true
         Bus.job.value = JobUi.Running(label, 0)
-        if (!goForeground(buildNotification(label, 0, true))) return
+        val fgOk = skipFgs || goForeground(buildNotification(label, 0, true))
+        if (!fgOk && startedAsFgs && !skipFgs) {
+            // The system started us expecting a foreground notification. Staying without one makes
+            // it kill the app after five seconds, so hand the job to a plain service start instead.
+            skipFgs = true
+            Bus.pending = job
+            try { startService(Intent(this, JobService::class.java).setAction(ACTION_RUN)) } catch (e: Throwable) {
+                CrashReporter.log(this, "fgsRestart", e)
+            }
+            stopSelf()
+            return
+        }
+        noFgs = !fgOk
+        if (noFgs) Bus.fgsOk.value = false
         try {
             when (job) {
                 is Job.Mix -> runMix(job)
@@ -131,7 +158,7 @@ class JobService : Service() {
                 is Job.AudioDenoise -> runAudioDenoise(job)
                 is Job.ImageToVideo -> runImageToVideo(job)
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             CrashReporter.log(this, "job:$label", e)
             fail("تعذّر إتمام المعالجة (${e.javaClass.simpleName}). جرّب ملفًا آخر أو أرسل تقرير الخطأ من الإعدادات.")
         }
@@ -157,14 +184,17 @@ class JobService : Service() {
 
     private fun gain(g: Float): AudioProcessor {
         val p = ChannelMixingAudioProcessor()
-        p.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(1, 2).scaleBy(g))
-        p.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(2, 2).scaleBy(g))
+        // Cover mono through 5.1 so videos with unusual channel layouts do not fail the mix.
+        for (ch in 1..6) {
+            try { p.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(ch, 2).scaleBy(g)) } catch (_: Exception) { }
+        }
         return p
     }
 
     private fun runMix(j: Job.Mix) {
         val info = readVideoInfo(this, j.video)
         val musicDurUs = readDurationMs(this, j.music) * 1000L
+        if (musicDurUs <= 0) { fail("تعذّر قراءة مدة ملف الموسيقى. جرّب ملفًا آخر."); return }
         val videoItem = EditedMediaItem.Builder(MediaItem.fromUri(j.video))
             .setEffects(Effects(listOf(gain(j.origVol)), emptyList())).build()
         val mb = EditedMediaItem.Builder(MediaItem.fromUri(j.music))
@@ -278,6 +308,7 @@ class JobService : Service() {
         .build()
 
     private fun runVideoDenoise(j: Job.VideoDenoise) {
+        if (hasAudioTrack(this, j.video) == false) { fail("هذا الفيديو لا يحتوي على صوت. اختر فيديو فيه مسار صوتي."); return }
         val info = readVideoInfo(this, j.video)
         val item = EditedMediaItem.Builder(MediaItem.fromUri(j.video))
             .setEffects(Effects(listOf(DenoiseProcessor(j.params.copy().also { it.enabled = true })), emptyList())).build()
@@ -289,6 +320,7 @@ class JobService : Service() {
     }
 
     private fun runAudioDenoise(j: Job.AudioDenoise) {
+        if (hasAudioTrack(this, j.audio) == false) { fail("هذا الملف لا يحتوي على صوت. اختر ملفًا آخر."); return }
         val item = EditedMediaItem.Builder(MediaItem.fromUri(j.audio)).setRemoveVideo(true)
             .setEffects(Effects(listOf(DenoiseProcessor(j.params.copy().also { it.enabled = true })), emptyList())).build()
         val out = newOut("m4a")
@@ -299,6 +331,7 @@ class JobService : Service() {
     }
 
     private fun runImageToVideo(j: Job.ImageToVideo) {
+        if (hasAudioTrack(this, j.audio) == false) { fail("هذا الملف لا يحتوي على صوت. اختر ملفًا آخر."); return }
         val durUs = readDurationMs(this, j.audio) * 1000L
         if (durUs <= 0) { fail("تعذّر قراءة مدة الملف الصوتي."); return }
         val img = EditedMediaItem.Builder(MediaItem.fromUri(j.image))
@@ -320,6 +353,7 @@ class JobService : Service() {
     }
 
     private fun runAudioFx(j: Job.AudioFx) {
+        if (hasAudioTrack(this, j.audio) == false) { fail("هذا الملف لا يحتوي على صوت. اختر ملفًا آخر."); return }
         val item = EditedMediaItem.Builder(MediaItem.fromUri(j.audio)).setRemoveVideo(true)
             .setEffects(Effects(listOf(FxProcessor(j.fx.copy(), true)), emptyList())).build()
         val out = newOut("m4a")
@@ -330,6 +364,7 @@ class JobService : Service() {
     }
 
     private fun runAudioCut(j: Job.AudioCut) {
+        if (hasAudioTrack(this, j.audio) == false) { fail("هذا الملف لا يحتوي على صوت. اختر ملفًا آخر."); return }
         val items = if (j.keep == null) {
             listOf(EditedMediaItem.Builder(MediaItem.fromUri(j.audio)).setRemoveVideo(true).build())
         } else {
@@ -408,7 +443,7 @@ class JobService : Service() {
         try { transformer?.cancel() } catch (_: Exception) {}
         outFile?.delete()
         Bus.job.value = JobUi.Idle
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Throwable) { }
         stopSelf()
     }
 
@@ -422,8 +457,8 @@ class JobService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title).setContentText(text)
             .setAutoCancel(true).setContentIntent(openAppIntent()).build()
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID + 1, n)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        try { getSystemService(NotificationManager::class.java).notify(NOTIF_ID + 1, n) } catch (_: Throwable) { }
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Throwable) { }
         stopSelf()
     }
 
@@ -489,20 +524,26 @@ class JobService : Service() {
     }
 
     private fun goForeground(n: Notification): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val type = if (Build.VERSION.SDK_INT >= 35) 0x00002000 else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                ServiceCompat.startForeground(this, NOTIF_ID, n, type)
-            } else startForeground(NOTIF_ID, n)
-            true
-        } catch (e: Exception) {
-            Bus.job.value = JobUi.Failed("تعذّر تشغيل المعالجة في الخلفية على هذا الجهاز. جرّب إبقاء التطبيق مفتوحًا.")
-            try { stopSelf() } catch (_: Exception) {}
-            false
+        var last: Throwable? = null
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Try the declared type first, then no type at all. Some devices reject one or both.
+            val types = if (Build.VERSION.SDK_INT >= 35)
+                intArrayOf(0x00002000, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, 0)
+            else intArrayOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, 0)
+            for (t in types) {
+                try { ServiceCompat.startForeground(this, NOTIF_ID, n, t); return true } catch (e: Throwable) { last = e }
+            }
+        } else {
+            try { startForeground(NOTIF_ID, n); return true } catch (e: Throwable) { last = e }
         }
+        last?.let { CrashReporter.log(this, "fgs:sdk" + Build.VERSION.SDK_INT, it) }
+        return false
     }
 
-    private fun notify(n: Notification) = getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n)
+    private fun notify(n: Notification) {
+        if (noFgs) return
+        try { getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n) } catch (_: Throwable) { }
+    }
 
     override fun onDestroy() { polling = false; super.onDestroy() }
 
@@ -511,16 +552,31 @@ class JobService : Service() {
         const val NOTIF_ID = 4101
         const val ACTION_RUN = "com.montajee.RUN"
         const val ACTION_CANCEL = "com.montajee.CANCEL"
+        /** True when the last start came from startForegroundService, which sets a five second deadline. */
+        @Volatile private var startedAsFgs = false
+        /** True once the device refused the foreground service, so the next run skips it. */
+        @Volatile private var skipFgs = false
 
         fun start(ctx: Context, job: Job) {
             if (Bus.job.value is JobUi.Running) return
             Bus.pending = job
             Bus.job.value = JobUi.Running("جارٍ التحضير", 0)
+            val intent = Intent(ctx, JobService::class.java).setAction(ACTION_RUN)
+            skipFgs = false
+            startedAsFgs = false
+            // Start as a plain service first: the user is inside the app, so Android allows it and
+            // it leaves no five second deadline if the device then refuses the foreground promotion.
             try {
-                ctx.startForegroundService(Intent(ctx, JobService::class.java).setAction(ACTION_RUN))
-            } catch (e: Exception) {
-                Bus.pending = null
-                Bus.job.value = JobUi.Failed("تعذّر بدء المعالجة. افتح التطبيق وحاول مرة أخرى.")
+                ctx.startService(intent)
+            } catch (e: Throwable) {
+                try {
+                    ctx.startForegroundService(intent)
+                    startedAsFgs = true
+                } catch (e2: Throwable) {
+                    CrashReporter.log(ctx, "startJob", e2)
+                    Bus.pending = null
+                    Bus.job.value = JobUi.Failed("تعذّر بدء المعالجة. افتح التطبيق وحاول مرة أخرى.")
+                }
             }
         }
 

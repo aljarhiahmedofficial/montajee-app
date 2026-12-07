@@ -29,6 +29,7 @@ import kotlin.math.max
 class RecordService : Service() {
 
     @Volatile private var running = false
+    @Volatile private var noFgs = false
     @Volatile private var paused = false
     private var worker: Thread? = null
 
@@ -56,11 +57,18 @@ class RecordService : Service() {
         }
         ensureChannel()
         val n = notification("جارٍ تسجيل الصوت")
-        try {
-            if (Build.VERSION.SDK_INT >= 30) {
-                ServiceCompat.startForeground(this, NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            } else startForeground(NOTIF_ID, n)
-        } catch (e: Exception) {
+        var fgOk = false
+        if (Build.VERSION.SDK_INT >= 30) {
+            for (t in intArrayOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, 0)) {
+                try { ServiceCompat.startForeground(this, NOTIF_ID, n, t); fgOk = true; break } catch (_: Throwable) { }
+            }
+        } else {
+            fgOk = try { startForeground(NOTIF_ID, n); true } catch (_: Throwable) { false }
+        }
+        noFgs = !fgOk
+        if (!fgOk && startedAsFgs) {
+            // Started with a foreground deadline and the device refused it: stop cleanly instead of
+            // letting the system kill the app mid recording.
             Bus.rec.value = RecUi.Failed("تعذّر بدء التسجيل في الخلفية على هذا الجهاز.")
             try { stopSelf() } catch (_: Exception) {}
             return
@@ -173,14 +181,24 @@ class RecordService : Service() {
         const val ACTION_RESUME = "com.montajee.REC_RESUME"
         const val ACTION_STOP = "com.montajee.REC_STOP"
         @Volatile var settings = RecSettings()
+        @Volatile private var startedAsFgs = false
 
         fun start(ctx: Context, s: RecSettings) {
             settings = s
             Bus.rec.value = RecUi.Recording(0, 0f, false)
+            val intent = Intent(ctx, RecordService::class.java).setAction(ACTION_START)
+            startedAsFgs = false
+            // Plain service start first: allowed while the user is in the app, and it does not put a
+            // five second foreground deadline on us if this device refuses the notification.
             try {
-                ctx.startForegroundService(Intent(ctx, RecordService::class.java).setAction(ACTION_START))
+                ctx.startService(intent)
             } catch (e: Exception) {
-                Bus.rec.value = RecUi.Failed("تعذّر بدء التسجيل. افتح التطبيق وحاول مرة أخرى.")
+                try {
+                    ctx.startForegroundService(intent)
+                    startedAsFgs = true
+                } catch (e2: Exception) {
+                    Bus.rec.value = RecUi.Failed("تعذّر بدء التسجيل. افتح التطبيق وحاول مرة أخرى.")
+                }
             }
         }
         fun pause(ctx: Context) { ctx.startService(Intent(ctx, RecordService::class.java).setAction(ACTION_PAUSE)) }

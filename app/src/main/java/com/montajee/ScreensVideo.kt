@@ -49,7 +49,7 @@ fun MixScreen(vm: AppVm) {
         PickRow("ملف الموسيقى", vm.musicName, if (vm.music == null) "اختيار ملف موسيقى" else "تغيير ملف الموسيقى", pickMusic)
         LabeledSlider("مستوى الموسيقى", vm.musicVol, 0f..1.5f, 0.05f, ::pct) { vm.musicVol = it }
         LabeledSlider("مستوى صوت الفيديو الأصلي", vm.origVol, 0f..1.5f, 0.05f, ::pct) { vm.origVol = it }
-        InfoCard("إذا كانت الموسيقى أقصر من الفيديو فستُعاد تلقائيًا، وإذا كانت أطول فتُقطع عند نهاية الفيديو.")
+        InfoCard("الموسيقى الأقصر تُعاد تلقائيًا حتى نهاية الفيديو.")
         PrimaryButton("بدء الدمج", enabled = vm.video != null && vm.music != null) {
             startJob(vm, ctx, Job.Mix(vm.video!!, vm.music!!, vm.musicVol, vm.origVol), Screen.MixSetup)
         }
@@ -166,7 +166,7 @@ fun SilenceScreen(vm: AppVm) {
         Text("كلما زادت القوة اعتُبرت الأصوات الخافتة والضوضاء الثابتة صمتًا وتُحذف. ابدأ بـ ٥٠٪.", style = MaterialTheme.typography.bodyMedium)
         LabeledSlider("أقل مدة للصمت حتى يُحذف", minSil, 0.2f..2f, 0.1f, { "%.1f ثانية".format(it) }) { minSil = it }
         LabeledSlider("المسافة المتروكة حول الكلام", pad, 0.05f..0.4f, 0.01f, { "${(it * 1000).toInt()} ملّي ثانية" }) { pad = it }
-        InfoCard("يحلل التطبيق صوت الفيديو، ويقدّر مستوى الضوضاء الخلفية، ثم يحذف فترات الهدوء الأطول من المدة التي حددتها ويدمج الباقي.")
+        InfoCard("يحذف فترات الهدوء الأطول من المدة التي تحددها، ويصل الباقي.")
         PrimaryButton("بدء إزالة الصمت", enabled = vm.video != null) {
             startJob(vm, ctx, Job.Silence(vm.video!!, strength, (minSil * 1000).toInt(), (pad * 1000).toInt()), Screen.SilenceSetup)
         }
@@ -196,7 +196,7 @@ fun DenoisePanel(vm: AppVm, p: DenoiseParams) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SwitchRow("تفعيل إزالة الضوضاء في المعاينة", p.enabled) { p.enabled = it; vm.dnTick++ }
         LabeledSlider("قوة إزالة الضوضاء", p.strength, 0f..1f, 0.05f, ::pct) { p.strength = it; vm.dnTick++ }
-        InfoCard("المعاينة تعمل مباشرة بنفس المعالج المستخدم عند الحفظ. القوة العالية تزيل ضوضاء أكثر لكنها قد تجعل الصوت أقل طبيعية، ابدأ من ٥٠٪.")
+        InfoCard("المعاينة بنفس معالج الحفظ. ابدأ من ٥٠٪.")
     }
 }
 
@@ -205,7 +205,7 @@ fun ExtractAudioScreen(vm: AppVm) {
     val ctx = LocalContext.current
     Page("استخراج الصوت من الفيديو", { vm.pop() }) {
         VideoInput(vm)
-        InfoCard("سيُحفظ مسار الصوت كملف صوتي بصيغة M4A. ستعاينه أولًا ثم تحفظه في مجلد Music/Montajee.")
+        InfoCard("الصيغة M4A. يُحفظ في Music/Montajee.")
         PrimaryButton("بدء استخراج الصوت", enabled = vm.video != null) {
             startJob(vm, ctx, Job.AudioCut(vm.video!!, null), Screen.ExtractAudio)
         }
@@ -280,7 +280,7 @@ fun ExportScreen(vm: AppVm) {
             val mb = br / 8 * (info!!.durationMs / 1000) / 1_000_000
             InfoCard("الصيغة: ${if (chosenMime == Caps.HEVC) "H.265" else "H.264"}، الحجم التقريبي ${mb} ميغابايت.")
         }
-        InfoCard("سيُحفظ الفيديو في مجلد Movies/Montajee. يستمر التصدير في الخلفية ويظهر إشعار بالتقدم.")
+        InfoCard("يُحفظ في Movies/Montajee.")
         PrimaryButton("بدء التصدير", enabled = vm.video != null && info != null && chosenMime != null) {
             startJob(vm, ctx, Job.Export(vm.video!!, title, details, res.shortSide, chosenMime!!, fps.fps, q.bpp), Screen.ExportSetup)
         }

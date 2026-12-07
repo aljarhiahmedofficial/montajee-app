@@ -94,7 +94,7 @@ fun WelcomeScreen(vm: AppVm, activity: ComponentActivity) {
 }
 
 @Composable
-fun SectionCard(title: String, desc: String, onClick: () -> Unit) {
+fun SectionCard(title: String, desc: String = "", onClick: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, Teal.copy(alpha = 0.35f)),
@@ -102,7 +102,7 @@ fun SectionCard(title: String, desc: String, onClick: () -> Unit) {
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, color = Teal)
-            Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (desc.isNotEmpty()) Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -115,38 +115,34 @@ fun HomeScreen(vm: AppVm) {
             BrandName(large = false)
         }
         Spacer(Modifier.height(4.dp))
-        SectionCard("قسم الفيديو", "خلفية صوتية، قص الفيديو، إزالة الصمت، إزالة الضوضاء، استخراج الصوت، والتصدير النهائي") {
-            vm.push(Screen.VideoSection)
-        }
-        SectionCard("قسم الصوت", "صدى وترددات، قص الصوت، تسجيل الصوت، إزالة الضوضاء، وتحويل الصوت إلى فيديو") {
-            vm.push(Screen.AudioSection)
-        }
-        SectionCard("الإعدادات", "تحديث التطبيق ومعلومات الإصدار") { vm.push(Screen.Settings) }
+        SectionCard("منتج الفيديو") { vm.push(Screen.VideoSection) }
+        SectionCard("منتج الصوت") { vm.push(Screen.AudioSection) }
+        SectionCard("الإعدادات") { vm.push(Screen.Settings) }
     }
 }
 
 @Composable
 fun VideoSectionScreen(vm: AppVm) {
-    Page("قسم الفيديو", { vm.pop() }) {
-        if (vm.video != null) InfoCard("الفيديو الحالي: ${vm.videoName}. ستُطبَّق أي ميزة تختارها عليه.")
-        SectionCard("إضافة خلفية صوتية", "ادمج موسيقى مع الفيديو وتحكم في مستوى الصوتين") { vm.push(Screen.MixSetup) }
-        SectionCard("قص الفيديو", "قص أجزاء من الفيديو، أو قص عادي من البداية إلى النهاية") { vm.push(Screen.TrimMenu) }
-        SectionCard("إزالة الصمت", "حذف فترات الصمت تلقائيًا بحساسية تختارها") { vm.push(Screen.SilenceSetup) }
-        SectionCard("إزالة الضوضاء من الفيديو", "تقليل الضوضاء في صوت الفيديو مع معاينة مباشرة") { vm.push(Screen.VideoDenoiseSetup) }
-        SectionCard("استخراج الصوت من الفيديو", "احفظ مسار الصوت كملف صوتي مستقل") { vm.push(Screen.ExtractAudio) }
-        SectionCard("تصدير الفيديو النهائي", "اختر العنوان والجودة والدقة ومعدل الإطارات") { vm.push(Screen.ExportSetup) }
+    Page("منتج الفيديو", { vm.pop() }) {
+        if (vm.video != null) InfoCard("الفيديو الحالي: ${vm.videoName}")
+        SectionCard("إضافة خلفية صوتية", "موسيقى مع الفيديو") { vm.push(Screen.MixSetup) }
+        SectionCard("قص الفيديو", "أجزاء أو مقطع محدد") { vm.push(Screen.TrimMenu) }
+        SectionCard("إزالة الصمت", "حذف فترات الهدوء") { vm.push(Screen.SilenceSetup) }
+        SectionCard("إزالة الضوضاء من الفيديو", "تنظيف صوت الفيديو") { vm.push(Screen.VideoDenoiseSetup) }
+        SectionCard("استخراج الصوت من الفيديو", "ملف صوتي مستقل") { vm.push(Screen.ExtractAudio) }
+        SectionCard("تصدير الفيديو النهائي", "العنوان والجودة والدقة") { vm.push(Screen.ExportSetup) }
     }
 }
 
 @Composable
 fun AudioSectionScreen(vm: AppVm) {
-    Page("قسم الصوت", { vm.pop() }) {
-        if (vm.audio != null) InfoCard("الملف الصوتي الحالي: ${vm.audioName}. ستُطبَّق أي ميزة تختارها عليه.")
-        SectionCard("إضافة صدى وترددات", "صدى وريفرب ومعادل ترددات بمعاينة مباشرة") { vm.push(Screen.FxSetup) }
-        SectionCard("قص الصوت", "قص الصوت بموجة مرئية وعلامات بداية ونهاية") { vm.push(Screen.AudioTrim) }
-        SectionCard("تسجيل الصوت", "تسجيل بإعدادات احترافية يستمر في الخلفية") { vm.push(Screen.Recorder) }
-        SectionCard("إزالة الضوضاء من الصوت", "تقليل الضوضاء مع معاينة مباشرة") { vm.push(Screen.AudioDenoiseSetup) }
-        SectionCard("تحويل الصوت إلى فيديو", "اختر صورة وملفًا صوتيًا لإنشاء فيديو") { vm.push(Screen.ImageToVideoSetup) }
+    Page("منتج الصوت", { vm.pop() }) {
+        if (vm.audio != null) InfoCard("الملف الصوتي الحالي: ${vm.audioName}")
+        SectionCard("إضافة صدى وترددات", "صدى ومعادل ترددات") { vm.push(Screen.FxSetup) }
+        SectionCard("قص الصوت", "موجة مرئية وعلامات") { vm.push(Screen.AudioTrim) }
+        SectionCard("تسجيل الصوت", "من المايكروفون") { vm.push(Screen.Recorder) }
+        SectionCard("إزالة الضوضاء من الصوت", "تنظيف الصوت") { vm.push(Screen.AudioDenoiseSetup) }
+        SectionCard("تحويل الصوت إلى فيديو", "صورة ثابتة مع صوت") { vm.push(Screen.ImageToVideoSetup) }
     }
 }
 
@@ -184,14 +180,26 @@ fun ProgressScreen(vm: AppVm, activity: ComponentActivity) {
                 val bucket = (s.progress / 25) * 25
                 Text("تقدم المعالجة تقريبًا: $bucket٪", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                InfoCard("يمكنك الخروج من التطبيق، وستستمر المعالجة في الخلفية مع إشعار يعرض التقدم.")
-                SecondaryButton("المتابعة في الخلفية") { activity.moveTaskToBack(true) }
+                val fgsOk by Bus.fgsOk.collectAsState()
+                if (fgsOk) {
+                    InfoCard("يمكنك الخروج من التطبيق، وستستمر المعالجة في الخلفية مع إشعار يعرض التقدم.")
+                    SecondaryButton("المتابعة في الخلفية") { activity.moveTaskToBack(true) }
+                } else {
+                    InfoCard("جهازك لا يسمح بالمعالجة في الخلفية، لذلك تعمل المعالجة الآن ما دام التطبيق مفتوحًا. اترك التطبيق مفتوحًا حتى تنتهي.")
+                }
                 PrimaryButton("إلغاء المعالجة") { JobService.cancel(ctx) }
             }
             is JobUi.Failed -> {
                 Text(s.message, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
-                PrimaryButton("رجوع") { Bus.job.value = JobUi.Idle }
+                val back = vm.retry
+                if (back != null) {
+                    PrimaryButton("المحاولة مرة أخرى") {
+                        Bus.job.value = JobUi.Idle
+                        vm.goTo(Screen.Home, if (back in videoScreens) Screen.VideoSection else Screen.AudioSection, back)
+                    }
+                }
+                SecondaryButton("رجوع") { Bus.job.value = JobUi.Idle }
             }
             is JobUi.Saved -> {
                 Text("تم الحفظ بنجاح", style = MaterialTheme.typography.titleLarge,
