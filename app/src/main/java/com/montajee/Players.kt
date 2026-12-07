@@ -73,10 +73,15 @@ fun rememberPState(uri: Uri?, audioFx: (() -> Array<androidx.media3.common.audio
                 }
                 ExoPlayer.Builder(ctx, rf)
             } else ExoPlayer.Builder(ctx)
-            val p = b.build()
-            p.setMediaItem(MediaItem.fromUri(uri))
-            p.prepare()
-            PState(p)
+            try {
+                val p = b.build()
+                p.setMediaItem(MediaItem.fromUri(uri))
+                p.prepare()
+                PState(p)
+            } catch (t: Throwable) {
+                CrashReporter.log(ctx, "player", t)
+                null
+            }
         }
     }
     DisposableEffect(ps) { onDispose { ps?.player?.release() } }
