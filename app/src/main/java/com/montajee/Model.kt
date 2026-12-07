@@ -1,0 +1,87 @@
+package com.montajee
+
+import android.net.Uri
+import kotlinx.coroutines.flow.MutableStateFlow
+
+enum class Kind { VIDEO, AUDIO }
+
+/** Time range in milliseconds (start inclusive, end exclusive). */
+data class Seg(val startMs: Long, val endMs: Long)
+
+/** Audio effect settings, shared live with the preview player and the export render. */
+class FxParams {
+    @Volatile var version = 0
+    // 5-band EQ gains in dB: 60Hz shelf, 250Hz, 1kHz, 4kHz, 12kHz shelf
+    val eq = FloatArray(5)
+    @Volatile var echoOn = false
+    @Volatile var echoDelayMs = 320f
+    @Volatile var echoFeedback = 0.35f
+    @Volatile var echoMix = 0.35f
+    @Volatile var reverbOn = false
+    @Volatile var reverbRoom = 0.5f
+    @Volatile var reverbDamp = 0.5f
+    @Volatile var reverbMix = 0.25f
+    @Volatile var gainDb = 0f
+
+    fun touch() { version++ }
+    fun copy(): FxParams = FxParams().also {
+        for (i in eq.indices) it.eq[i] = eq[i]
+        it.echoOn = echoOn; it.echoDelayMs = echoDelayMs; it.echoFeedback = echoFeedback; it.echoMix = echoMix
+        it.reverbOn = reverbOn; it.reverbRoom = reverbRoom; it.reverbDamp = reverbDamp; it.reverbMix = reverbMix
+        it.gainDb = gainDb
+    }
+    fun tailMs(): Long {
+        var t = 0L
+        if (echoOn && echoMix > 0.01f) t = maxOf(t, (echoDelayMs * 6).toLong().coerceAtMost(4000L))
+        if (reverbOn && reverbMix > 0.01f) t = maxOf(t, 2500L)
+        return t
+    }
+}
+
+sealed interface Job {
+    data class Mix(val video: Uri, val music: Uri, val musicVol: Float, val origVol: Float) : Job
+    /** Keep only [keep] ranges of the video (null = whole). */
+    data class VideoCut(val video: Uri, val keep: List<Seg>) : Job
+    data class Silence(val video: Uri, val strength: Float, val minSilenceMs: Int, val padMs: Int) : Job
+    data class Export(
+        val video: Uri, val title: String, val details: String,
+        val shortSide: Int, val mime: String, val fps: Int, val bitsPerPixel: Float,
+    ) : Job
+    data class AudioFx(val audio: Uri, val fx: FxParams) : Job
+    data class AudioCut(val audio: Uri, val keep: List<Seg>?) : Job
+    data class VideoDenoise(val video: Uri, val params: DenoiseParams) : Job
+    data class AudioDenoise(val audio: Uri, val params: DenoiseParams) : Job
+    data class ImageToVideo(val image: Uri, val audio: Uri, val width: Int, val height: Int) : Job
+    data class SaveAudio(val path: String, val displayName: String) : Job
+}
+
+sealed interface JobUi {
+    data object Idle : JobUi
+    data class Running(val label: String, val progress: Int) : JobUi
+    data class Done(val path: String, val kind: Kind, val note: String = "") : JobUi
+    data class Saved(val displayPath: String, val kind: Kind) : JobUi
+    data class Failed(val message: String) : JobUi
+}
+
+/** Process-wide bridge between the services and the UI (both run in the same process). */
+object Bus {
+    val job = MutableStateFlow<JobUi>(JobUi.Idle)
+    @Volatile var pending: Job? = null
+
+    val rec = MutableStateFlow<RecUi>(RecUi.Idle)
+}
+
+sealed interface RecUi {
+    data object Idle : RecUi
+    data class Recording(val elapsedMs: Long, val level: Float, val paused: Boolean) : RecUi
+    data class Done(val path: String, val durationMs: Long) : RecUi
+    data class Failed(val message: String) : RecUi
+}
+
+data class RecSettings(
+    val sampleRate: Int = 44100,
+    val stereo: Boolean = false,
+    val gain: Float = 1f,
+    val noiseSuppress: Boolean = true,
+    val agc: Boolean = false,
+)

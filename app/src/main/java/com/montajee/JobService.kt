@@ -1,0 +1,518 @@
+package com.montajee
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.AudioEncoderSettings
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.concurrent.thread
+
+class VideoInfo(val width: Int, val height: Int, val fps: Int, val durationMs: Long) {
+    val shortSide get() = minOf(width, height)
+}
+
+fun readVideoInfo(ctx: Context, uri: Uri): VideoInfo? {
+    val r = MediaMetadataRetriever()
+    return try {
+        r.setDataSource(ctx, uri)
+        val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return null
+        val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return null
+        val fps = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toFloatOrNull()?.toInt()?.takeIf { it in 5..240 } ?: 30
+        val d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        VideoInfo(w, h, fps, d)
+    } catch (e: Exception) { null } finally { try { r.release() } catch (_: Exception) {} }
+}
+
+fun readDurationMs(ctx: Context, uri: Uri): Long {
+    val r = MediaMetadataRetriever()
+    return try {
+        r.setDataSource(ctx, uri)
+        r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    } catch (e: Exception) { 0L } finally { try { r.release() } catch (_: Exception) {} }
+}
+
+@OptIn(UnstableApi::class)
+class JobService : Service() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var transformer: Transformer? = null
+    private var outFile: File? = null
+    private var polling = false
+    @Volatile private var cancelled = false
+    private var label = ""
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureChannel()
+        when (intent?.action) {
+            ACTION_RUN -> {
+                val job = Bus.pending
+                if (job == null) { stopSelf(); return START_NOT_STICKY }
+                Bus.pending = null
+                run(job)
+            }
+            ACTION_CANCEL -> cancelJob()
+            else -> stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    // ---------- job dispatch ----------
+
+    private fun labelOf(job: Job) = when (job) {
+        is Job.Mix -> "جارٍ دمج الخلفية الصوتية"
+        is Job.VideoCut -> "جارٍ قص الفيديو"
+        is Job.Silence -> "جارٍ إزالة الصمت"
+        is Job.Export -> "جارٍ تصدير الفيديو النهائي"
+        is Job.AudioFx -> "جارٍ تطبيق الصدى والترددات"
+        is Job.AudioCut -> "جارٍ معالجة الصوت"
+        is Job.SaveAudio -> "جارٍ حفظ الصوت"
+        is Job.VideoDenoise -> "جارٍ إزالة الضوضاء من الفيديو"
+        is Job.AudioDenoise -> "جارٍ إزالة الضوضاء من الصوت"
+        is Job.ImageToVideo -> "جارٍ تحويل الصوت إلى فيديو"
+    }
+
+    private fun run(job: Job) {
+        cancelled = false
+        label = labelOf(job)
+        goForeground(buildNotification(label, 0, true))
+        Bus.job.value = JobUi.Running(label, 0)
+        try {
+            when (job) {
+                is Job.Mix -> runMix(job)
+                is Job.VideoCut -> runVideoCut(job.video, job.keep, Kind.VIDEO, "")
+                is Job.Silence -> runSilence(job)
+                is Job.Export -> runExport(job)
+                is Job.AudioFx -> runAudioFx(job)
+                is Job.AudioCut -> runAudioCut(job)
+                is Job.SaveAudio -> runSaveAudio(job)
+                is Job.VideoDenoise -> runVideoDenoise(job)
+                is Job.AudioDenoise -> runAudioDenoise(job)
+                is Job.ImageToVideo -> runImageToVideo(job)
+            }
+        } catch (e: Exception) {
+            fail("تعذّر بدء المعالجة (${e.javaClass.simpleName}). جرّب ملفًا آخر.")
+        }
+    }
+
+    private fun newOut(ext: String): File {
+        val dir = File(cacheDir, "work").apply { mkdirs() }
+        // keep the most recent few files only (inputs of the current chain may live here)
+        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(6)?.forEach { it.delete() }
+        return File(dir, "montajee_${System.currentTimeMillis()}.$ext").also { outFile = it }
+    }
+
+    private fun intermediateEncoder(info: VideoInfo?): DefaultEncoderFactory {
+        val px = (info?.let { it.width.toLong() * it.height } ?: 1920L * 1080L)
+        val fps = info?.fps ?: 30
+        val br = (px * fps * 0.16).toLong().coerceIn(4_000_000L, 80_000_000L).toInt()
+        return DefaultEncoderFactory.Builder(this)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(br).build())
+            .setEnableFallback(true).build()
+    }
+
+    // ---------- feature 1: music mix ----------
+
+    private fun gain(g: Float): AudioProcessor {
+        val p = ChannelMixingAudioProcessor()
+        p.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(1, 2).scaleBy(g))
+        p.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(2, 2).scaleBy(g))
+        return p
+    }
+
+    private fun runMix(j: Job.Mix) {
+        val info = readVideoInfo(this, j.video)
+        val musicDurUs = readDurationMs(this, j.music) * 1000L
+        val videoItem = EditedMediaItem.Builder(MediaItem.fromUri(j.video))
+            .setEffects(Effects(listOf(gain(j.origVol)), emptyList())).build()
+        val mb = EditedMediaItem.Builder(MediaItem.fromUri(j.music))
+            .setRemoveVideo(true)
+            .setEffects(Effects(listOf(gain(j.musicVol)), emptyList()))
+        if (musicDurUs > 0) mb.setDurationUs(musicDurUs)
+        val vs = EditedMediaItemSequence.Builder(videoItem).build()
+        val ms = EditedMediaItemSequence.Builder(mb.build()).setIsLooping(true).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(vs, ms).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO)
+            finish("اكتمل الدمج", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    // ---------- cutting ----------
+
+    private fun clipped(uri: Uri, s: Seg, removeVideo: Boolean): EditedMediaItem {
+        val mi = MediaItem.Builder().setUri(uri)
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(s.startMs).setEndPositionMs(s.endMs).build()
+            ).build()
+        return EditedMediaItem.Builder(mi).setRemoveVideo(removeVideo).build()
+    }
+
+    private fun runVideoCut(video: Uri, keep: List<Seg>, kind: Kind, note: String) {
+        val info = readVideoInfo(this, video)
+        if (keep.isEmpty()) { fail("لا يوجد جزء متبقٍ بعد القص. عدّل الأقسام المحددة."); return }
+        val items = keep.map { clipped(video, it, false) }
+        val seq = EditedMediaItemSequence.Builder(items).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(seq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, kind, note)
+            finish("اكتمل القص", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    private fun runSilence(j: Job.Silence) {
+        val dur = readDurationMs(this, j.video)
+        thread {
+            val res = AudioAnalysis.analyze(this, j.video, true, { cancelled }) { p ->
+                handler.post { if (!cancelled) {
+                    Bus.job.value = JobUi.Running("جارٍ تحليل الصوت لاكتشاف الصمت", p)
+                    notify(buildNotification("جارٍ تحليل الصوت لاكتشاف الصمت", p, false))
+                } }
+            }
+            handler.post {
+                if (cancelled) return@post
+                if (res == null) { fail("تعذّر تحليل الصوت. تأكد أن الفيديو يحتوي على مسار صوت."); return@post }
+                val d = if (dur > 0) dur else res.durationMs
+                val keep = AudioAnalysis.speechSegments(res, d, j.strength, j.minSilenceMs, j.padMs)
+                val kept = keep.sumOf { it.endMs - it.startMs }
+                val removed = d - kept
+                if (keep.isEmpty()) { fail("الفيديو كله يبدو صامتًا بهذه الإعدادات. خفّف قوة الإزالة."); return@post }
+                if (removed < 300) { fail("لم يُعثر على صمت يستحق الحذف. ارفع قوة الإزالة أو قلّل أقل مدة للصمت."); return@post }
+                val gaps = keep.size - 1
+                val note = "تم حذف ${removed / 1000} ثانية من الصمت (حوالي ${if (gaps < 0) 0 else gaps + 1} مقطع متبقٍ)."
+                Bus.job.value = JobUi.Running(label, 0)
+                try { runVideoCut(j.video, keep, Kind.VIDEO, note) } catch (e: Exception) { fail("تعذّر بدء القص (${e.javaClass.simpleName}).") }
+            }
+        }
+    }
+
+    // ---------- final export ----------
+
+    private fun runExport(j: Job.Export) {
+        val info = readVideoInfo(this, j.video)
+        val fx = mutableListOf<Effect>()
+        var w = info?.width ?: 1920; var h = info?.height ?: 1080
+        if (info != null && j.shortSide > 0 && j.shortSide != info.shortSide) {
+            fx += Presentation.createForShortSide(j.shortSide)
+            val scale = j.shortSide.toFloat() / info.shortSide
+            w = (info.width * scale).toInt(); h = (info.height * scale).toInt()
+        }
+        val srcFps = info?.fps ?: 30
+        var fps = srcFps
+        if (j.fps in 1 until srcFps) { fx += FrameDropEffect.createDefaultFrameDropEffect(j.fps.toFloat()); fps = j.fps }
+        val hevc = j.mime == MimeTypes.VIDEO_H265
+        val br = (w.toLong() * h * fps * j.bitsPerPixel * (if (hevc) 0.65 else 1.0)).toLong()
+            .coerceIn(1_000_000L, 120_000_000L).toInt()
+        val enc = DefaultEncoderFactory.Builder(this)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(br).build())
+            .setEnableFallback(true).build()
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(j.video)).setEffects(Effects(emptyList(), fx)).build()
+        val seq = EditedMediaItemSequence.Builder(item).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(seq).build(), out, enc, j.mime) {
+            notify(buildNotification("جارٍ حفظ الفيديو في المعرض", 0, true))
+            Bus.job.value = JobUi.Running("جارٍ حفظ الفيديو في المعرض", 100)
+            thread {
+                try {
+                    val safe = j.title.trim().replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().ifEmpty { "Montajee" }
+                    val name = safe.take(60) + "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+                    val disp = saveToStore(out, Kind.VIDEO, name, "video/mp4", j.title.trim(), j.details.trim())
+                    handler.post {
+                        Bus.job.value = JobUi.Saved(disp, Kind.VIDEO)
+                        finish("تم حفظ الفيديو", "المجلد: Movies/Montajee")
+                    }
+                } catch (e: Exception) {
+                    handler.post { fail("تعذّر حفظ الفيديو (${e.javaClass.simpleName}).") }
+                }
+            }
+        }
+    }
+
+    // ---------- audio ----------
+
+    private fun audioEncoder() = DefaultEncoderFactory.Builder(this)
+        .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(192_000).build())
+        .build()
+
+    private fun runVideoDenoise(j: Job.VideoDenoise) {
+        val info = readVideoInfo(this, j.video)
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(j.video))
+            .setEffects(Effects(listOf(DenoiseProcessor(j.params.copy().also { it.enabled = true })), emptyList())).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO)
+            finish("اكتملت إزالة الضوضاء", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    private fun runAudioDenoise(j: Job.AudioDenoise) {
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(j.audio)).setRemoveVideo(true)
+            .setEffects(Effects(listOf(DenoiseProcessor(j.params.copy().also { it.enabled = true })), emptyList())).build()
+        val out = newOut("m4a")
+        startTransformer(Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(), out, audioEncoder(), null) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.AUDIO)
+            finish("اكتملت إزالة الضوضاء", "افتح منتاجي للاستماع إلى النتيجة")
+        }
+    }
+
+    private fun runImageToVideo(j: Job.ImageToVideo) {
+        val durUs = readDurationMs(this, j.audio) * 1000L
+        if (durUs <= 0) { fail("تعذّر قراءة مدة الملف الصوتي."); return }
+        val img = EditedMediaItem.Builder(MediaItem.fromUri(j.image))
+            .setDurationUs(durUs).setFrameRate(30)
+            .setEffects(Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(j.width, j.height, Presentation.LAYOUT_SCALE_TO_FIT))))
+            .build()
+        val aud = EditedMediaItem.Builder(MediaItem.fromUri(j.audio)).setRemoveVideo(true).setDurationUs(durUs).build()
+        val vs = EditedMediaItemSequence.Builder(img).build()
+        val asq = EditedMediaItemSequence.Builder(aud).build()
+        val enc = DefaultEncoderFactory.Builder(this)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(6_000_000).build())
+            .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(192_000).build())
+            .setEnableFallback(true).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(vs, asq).build(), out, enc, MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO)
+            finish("اكتمل إنشاء الفيديو", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    private fun runAudioFx(j: Job.AudioFx) {
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(j.audio)).setRemoveVideo(true)
+            .setEffects(Effects(listOf(FxProcessor(j.fx.copy(), true)), emptyList())).build()
+        val out = newOut("m4a")
+        startTransformer(Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(), out, audioEncoder(), null) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.AUDIO)
+            finish("اكتملت المعالجة", "افتح منتاجي للاستماع إلى النتيجة")
+        }
+    }
+
+    private fun runAudioCut(j: Job.AudioCut) {
+        val items = if (j.keep == null) {
+            listOf(EditedMediaItem.Builder(MediaItem.fromUri(j.audio)).setRemoveVideo(true).build())
+        } else {
+            if (j.keep.isEmpty()) { fail("لا يوجد جزء متبقٍ بعد القص."); return }
+            j.keep.map { clipped(j.audio, it, true) }
+        }
+        val out = newOut("m4a")
+        startTransformer(Composition.Builder(EditedMediaItemSequence.Builder(items).build()).build(), out, audioEncoder(), null) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.AUDIO)
+            finish("اكتملت المعالجة", "افتح منتاجي للاستماع إلى النتيجة")
+        }
+    }
+
+    private fun runSaveAudio(j: Job.SaveAudio) {
+        val src = File(j.path)
+        thread {
+            try {
+                val ext = src.extension.ifEmpty { "m4a" }
+                val mime = when (ext) { "wav" -> "audio/x-wav"; "m4a", "mp4" -> "audio/mp4"; else -> "audio/mpeg" }
+                val name = j.displayName.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().ifEmpty { "Montajee" } +
+                    "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + "." + ext
+                val disp = saveToStore(src, Kind.AUDIO, name, mime, null, null)
+                handler.post { Bus.job.value = JobUi.Saved(disp, Kind.AUDIO); finish("تم حفظ الصوت", "المجلد: Music/Montajee") }
+            } catch (e: Exception) {
+                handler.post { fail("تعذّر حفظ الصوت (${e.javaClass.simpleName}).") }
+            }
+        }
+    }
+
+    // ---------- transformer plumbing ----------
+
+    private fun startTransformer(
+        composition: Composition, out: File, enc: DefaultEncoderFactory, videoMime: String?, onDone: () -> Unit,
+    ) {
+        val b = Transformer.Builder(this)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(enc)
+        if (videoMime != null) b.setVideoMimeType(videoMime)
+        val t = b.addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                polling = false
+                if (!cancelled) onDone()
+            }
+
+            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                polling = false
+                out.delete()
+                if (!cancelled) fail("تعذّرت المعالجة (رمز ${exportException.errorCodeName}). جرّب ملفًا آخر أو دقة أقل.")
+            }
+        }).build()
+        transformer = t
+        t.start(composition, out.absolutePath)
+        startPolling(t)
+    }
+
+    private fun startPolling(t: Transformer) {
+        polling = true
+        val holder = ProgressHolder()
+        val r = object : Runnable {
+            override fun run() {
+                if (!polling) return
+                if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    val p = holder.progress.coerceIn(0, 100)
+                    Bus.job.value = JobUi.Running(label, p)
+                    notify(buildNotification(label, p, false))
+                }
+                handler.postDelayed(this, 500)
+            }
+        }
+        handler.post(r)
+    }
+
+    private fun cancelJob() {
+        cancelled = true
+        polling = false
+        try { transformer?.cancel() } catch (_: Exception) {}
+        outFile?.delete()
+        Bus.job.value = JobUi.Idle
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun fail(msg: String) {
+        Bus.job.value = JobUi.Failed(msg)
+        finish("تعذّرت المعالجة", "افتح منتاجي للتفاصيل")
+    }
+
+    private fun finish(title: String, text: String) {
+        val n = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title).setContentText(text)
+            .setAutoCancel(true).setContentIntent(openAppIntent()).build()
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID + 1, n)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    // ---------- MediaStore ----------
+
+    private fun saveToStore(src: File, kind: Kind, name: String, mime: String, title: String?, details: String?): String {
+        val folder = if (kind == Kind.VIDEO) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
+        if (Build.VERSION.SDK_INT >= 29) {
+            val cv = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Montajee")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                if (!title.isNullOrEmpty()) put(MediaStore.MediaColumns.TITLE, title)
+                if (kind == Kind.VIDEO && !details.isNullOrEmpty()) put(MediaStore.Video.VideoColumns.DESCRIPTION, details)
+            }
+            val coll = if (kind == Kind.VIDEO) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val uri = contentResolver.insert(coll, cv) ?: error("insert failed")
+            try {
+                contentResolver.openOutputStream(uri)!!.use { os -> src.inputStream().use { it.copyTo(os) } }
+                contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            } catch (e: Exception) {
+                contentResolver.delete(uri, null, null); throw e
+            }
+        } else {
+            val dir = File(Environment.getExternalStoragePublicDirectory(folder), "Montajee").apply { mkdirs() }
+            val dst = File(dir, name)
+            src.inputStream().use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
+            MediaScannerConnection.scanFile(this, arrayOf(dst.absolutePath), arrayOf(mime), null)
+        }
+        return "$folder/Montajee/$name"
+    }
+
+    // ---------- notification ----------
+
+    private fun ensureChannel() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "تقدم المعالجة", NotificationManager.IMPORTANCE_LOW))
+        }
+    }
+
+    private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
+        this, 0,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun buildNotification(title: String, progress: Int, indeterminate: Boolean): Notification {
+        val ci = PendingIntent.getService(
+            this, 1, Intent(this, JobService::class.java).setAction(ACTION_CANCEL),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(if (indeterminate) "يرجى الانتظار" else "$progress٪")
+            .setProgress(100, progress, indeterminate)
+            .setOngoing(true).setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent())
+            .addAction(0, "إلغاء", ci)
+            .build()
+    }
+
+    private fun goForeground(n: Notification) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val type = if (Build.VERSION.SDK_INT >= 35) 0x00002000 else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            ServiceCompat.startForeground(this, NOTIF_ID, n, type)
+        } else startForeground(NOTIF_ID, n)
+    }
+
+    private fun notify(n: Notification) = getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n)
+
+    override fun onDestroy() { polling = false; super.onDestroy() }
+
+    companion object {
+        const val CHANNEL = "montajee_progress"
+        const val NOTIF_ID = 4101
+        const val ACTION_RUN = "com.montajee.RUN"
+        const val ACTION_CANCEL = "com.montajee.CANCEL"
+
+        fun start(ctx: Context, job: Job) {
+            if (Bus.job.value is JobUi.Running) return
+            Bus.pending = job
+            Bus.job.value = JobUi.Running("جارٍ التحضير", 0)
+            ctx.startForegroundService(Intent(ctx, JobService::class.java).setAction(ACTION_RUN))
+        }
+
+        fun cancel(ctx: Context) {
+            ctx.startService(Intent(ctx, JobService::class.java).setAction(ACTION_CANCEL))
+        }
+    }
+}

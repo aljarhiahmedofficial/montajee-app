@@ -1,0 +1,69 @@
+package com.montajee
+
+import android.content.Context
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+
+class MainActivity : ComponentActivity() {
+    private val vm: AppVm by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (vm.stack.isEmpty()) {
+            val onboarded = getSharedPreferences("montajee", Context.MODE_PRIVATE).getBoolean("onboarded", false)
+            vm.push(if (onboarded) Screen.Home else Screen.Permissions)
+        }
+        setContent {
+            MontajeeTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    Root(vm, this@MainActivity)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier_unused() {}
+
+@Composable
+fun Root(vm: AppVm, activity: ComponentActivity) {
+    val top = vm.stack.lastOrNull() ?: Screen.Home
+    BackHandler(enabled = vm.stack.size > 1) {
+        if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
+    }
+    when (top) {
+        Screen.Permissions -> PermissionsScreen(vm)
+        Screen.Welcome -> WelcomeScreen(vm, activity)
+        Screen.Home -> HomeScreen(vm)
+        Screen.VideoSection -> VideoSectionScreen(vm)
+        Screen.AudioSection -> AudioSectionScreen(vm)
+        Screen.MixSetup -> MixScreen(vm)
+        Screen.TrimMenu -> TrimMenuScreen(vm)
+        Screen.TrimRegions -> TrimRegionsScreen(vm)
+        Screen.TrimNormal -> TrimNormalScreen(vm)
+        Screen.SilenceSetup -> SilenceScreen(vm)
+        Screen.VideoDenoiseSetup -> VideoDenoiseScreen(vm)
+        Screen.ExtractAudio -> ExtractAudioScreen(vm)
+        Screen.ExportSetup -> ExportScreen(vm)
+        Screen.FxSetup -> FxScreen(vm)
+        Screen.AudioTrim -> AudioTrimScreen(vm)
+        Screen.Recorder -> RecorderScreen(vm)
+        Screen.AudioDenoiseSetup -> AudioDenoiseScreen(vm)
+        Screen.ImageToVideoSetup -> ImageToVideoScreen(vm)
+        Screen.Progress -> ProgressScreen(vm, activity)
+        Screen.VideoPreview -> VideoPreviewScreen(vm)
+        Screen.AudioPreview -> AudioPreviewScreen(vm)
+    }
+}

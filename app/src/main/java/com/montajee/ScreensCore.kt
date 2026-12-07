@@ -1,0 +1,243 @@
+package com.montajee
+
+import android.Manifest
+import android.content.Context
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import java.io.File
+
+@Composable
+fun PermissionsScreen(vm: AppVm) {
+    val needs = buildList {
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT <= 28) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        vm.replaceTop(Screen.Welcome)
+    }
+    LaunchedEffect(Unit) { if (needs.isEmpty()) vm.replaceTop(Screen.Welcome) }
+    Page("الأذونات المطلوبة", null) {
+        LogoMark(88.dp, Modifier.align(Alignment.CenterHorizontally))
+        Text("يحتاج منتاجي إلى أذونات بسيطة فقط ليعمل بالشكل الصحيح:", style = MaterialTheme.typography.bodyLarge)
+        if (Build.VERSION.SDK_INT >= 33) InfoCard("الإشعارات: لعرض تقدم المعالجة والتصدير أثناء عمل التطبيق في الخلفية.")
+        if (Build.VERSION.SDK_INT <= 28) InfoCard("التخزين: لحفظ الفيديو والصوت النهائي في مجلد Montajee على جهازك.")
+        InfoCard("اختيار الملفات يتم من خلال منتقي ملفات النظام، فلا حاجة لإذن الوصول إلى كل ملفاتك. وسيُطلب إذن المايكروفون فقط عند أول تسجيل صوتي.")
+        PrimaryButton("متابعة وطلب الأذونات") { launcher.launch(needs.toTypedArray()) }
+    }
+}
+
+@Composable
+fun WelcomeScreen(vm: AppVm, activity: ComponentActivity) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Spacer(Modifier.height(24.dp))
+        LogoMark(132.dp)
+        Spacer(Modifier.height(20.dp))
+        BrandName()
+        Spacer(Modifier.height(24.dp))
+        Text("أهلًا بك في منتاجي", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() })
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "مساحتك الهادئة والاحترافية لمونتاج الفيديو ومعالجة الصوت، بخطوات واضحة ونتائج بجودة عالية.",
+            style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(20.dp))
+        Text("تم تطوير التطبيق بواسطة الجارحي", style = MaterialTheme.typography.titleMedium,
+            color = Lavender, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(32.dp))
+        PrimaryButton("الدخول") {
+            activity.getSharedPreferences("montajee", Context.MODE_PRIVATE).edit().putBoolean("onboarded", true).apply()
+            vm.goHome()
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, desc: String, onClick: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, Teal.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = Teal)
+            Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun HomeScreen(vm: AppVm) {
+    Page("الرئيسية", null) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LogoMark(96.dp)
+            BrandName(large = false)
+        }
+        Spacer(Modifier.height(4.dp))
+        SectionCard("قسم الفيديو", "خلفية صوتية، قص الفيديو، إزالة الصمت، إزالة الضوضاء، استخراج الصوت، والتصدير النهائي") {
+            vm.push(Screen.VideoSection)
+        }
+        SectionCard("قسم الصوت", "صدى وترددات، قص الصوت، تسجيل الصوت، إزالة الضوضاء، وتحويل الصوت إلى فيديو") {
+            vm.push(Screen.AudioSection)
+        }
+        Text("تم تطوير التطبيق بواسطة الجارحي", style = MaterialTheme.typography.bodyMedium, color = Lavender,
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp), textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun VideoSectionScreen(vm: AppVm) {
+    Page("قسم الفيديو", { vm.pop() }) {
+        if (vm.video != null) InfoCard("الفيديو الحالي: ${vm.videoName}. ستُطبَّق أي ميزة تختارها عليه.")
+        SectionCard("إضافة خلفية صوتية", "ادمج موسيقى مع الفيديو وتحكم في مستوى الصوتين") { vm.push(Screen.MixSetup) }
+        SectionCard("قص الفيديو", "قص أجزاء من الفيديو، أو قص عادي من البداية إلى النهاية") { vm.push(Screen.TrimMenu) }
+        SectionCard("إزالة الصمت", "حذف فترات الصمت تلقائيًا بحساسية تختارها") { vm.push(Screen.SilenceSetup) }
+        SectionCard("إزالة الضوضاء من الفيديو", "تقليل الضوضاء في صوت الفيديو مع معاينة مباشرة") { vm.push(Screen.VideoDenoiseSetup) }
+        SectionCard("استخراج الصوت من الفيديو", "احفظ مسار الصوت كملف صوتي مستقل") { vm.push(Screen.ExtractAudio) }
+        SectionCard("تصدير الفيديو النهائي", "اختر العنوان والجودة والدقة ومعدل الإطارات") { vm.push(Screen.ExportSetup) }
+    }
+}
+
+@Composable
+fun AudioSectionScreen(vm: AppVm) {
+    Page("قسم الصوت", { vm.pop() }) {
+        if (vm.audio != null) InfoCard("الملف الصوتي الحالي: ${vm.audioName}. ستُطبَّق أي ميزة تختارها عليه.")
+        SectionCard("إضافة صدى وترددات", "صدى وريفرب ومعادل ترددات بمعاينة مباشرة") { vm.push(Screen.FxSetup) }
+        SectionCard("قص الصوت", "قص الصوت بموجة مرئية وعلامات بداية ونهاية") { vm.push(Screen.AudioTrim) }
+        SectionCard("تسجيل الصوت", "تسجيل بإعدادات احترافية يستمر في الخلفية") { vm.push(Screen.Recorder) }
+        SectionCard("إزالة الضوضاء من الصوت", "تقليل الضوضاء مع معاينة مباشرة") { vm.push(Screen.AudioDenoiseSetup) }
+        SectionCard("تحويل الصوت إلى فيديو", "اختر صورة وملفًا صوتيًا لإنشاء فيديو") { vm.push(Screen.ImageToVideoSetup) }
+    }
+}
+
+fun startJob(vm: AppVm, ctx: Context, job: Job, retry: Screen) {
+    vm.retry = retry
+    JobService.start(ctx, job)
+    vm.push(Screen.Progress)
+}
+
+@Composable
+fun ProgressScreen(vm: AppVm, activity: ComponentActivity) {
+    val st by Bus.job.collectAsState()
+    LaunchedEffect(st) {
+        when (val s = st) {
+            is JobUi.Done -> {
+                vm.resultPath = s.path; vm.resultKind = s.kind; vm.resultNote = s.note
+                vm.replaceTop(if (s.kind == Kind.VIDEO) Screen.VideoPreview else Screen.AudioPreview)
+            }
+            JobUi.Idle -> vm.pop()
+            else -> {}
+        }
+    }
+    val ctx = LocalContext.current
+    Page("المعالجة", null) {
+        when (val s = st) {
+            is JobUi.Running -> {
+                Text(s.label, style = MaterialTheme.typography.titleLarge)
+                LinearProgressIndicator(progress = { s.progress / 100f }, modifier = Modifier.fillMaxWidth().height(10.dp))
+                Text("نسبة الإنجاز: ${s.progress}٪", style = MaterialTheme.typography.titleMedium)
+                val bucket = (s.progress / 25) * 25
+                Text("تقدم المعالجة تقريبًا: $bucket٪", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                InfoCard("يمكنك الخروج من التطبيق، وستستمر المعالجة في الخلفية مع إشعار يعرض التقدم.")
+                SecondaryButton("المتابعة في الخلفية") { activity.moveTaskToBack(true) }
+                PrimaryButton("إلغاء المعالجة") { JobService.cancel(ctx) }
+            }
+            is JobUi.Failed -> {
+                Text(s.message, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+                PrimaryButton("رجوع") { Bus.job.value = JobUi.Idle }
+            }
+            is JobUi.Saved -> {
+                Text("تم الحفظ بنجاح", style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                InfoCard("المكان: ${s.displayPath}")
+                PrimaryButton("بدء مونتاج آخر") { vm.startOver(); vm.goTo(Screen.Home, if (s.kind == Kind.VIDEO) Screen.VideoSection else Screen.AudioSection) }
+                SecondaryButton("العودة إلى الرئيسية") { vm.startOver(); vm.goHome() }
+            }
+            else -> Text("جارٍ التحضير…", style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+@Composable
+fun VideoPreviewScreen(vm: AppVm) {
+    val path = vm.resultPath
+    val ps = rememberPState(path?.let { File(it).toUri() })
+    Page("معاينة النتيجة", { vm.pop() }) {
+        if (ps != null) { VideoSurface(ps); PlayerControls(ps, fine = false) }
+        if (vm.resultNote.isNotEmpty()) InfoCard(vm.resultNote)
+        PrimaryButton("تصدير نهائي") { vm.adoptResultAsVideo(); vm.push(Screen.ExportSetup) }
+        SecondaryButton("إعادة الإنشاء") { vm.retry?.let { vm.goTo(Screen.Home, if (it in videoScreens) Screen.VideoSection else Screen.AudioSection, it) } ?: vm.pop() }
+        SecondaryButton("تطبيق ميزة أخرى على النتيجة") { vm.adoptResultAsVideo(); vm.goTo(Screen.Home, Screen.VideoSection) }
+        SecondaryButton("بدء مونتاج آخر") { vm.startOver(); vm.goTo(Screen.Home, Screen.VideoSection) }
+        SecondaryButton("إلغاء والعودة إلى الرئيسية") { vm.goHome() }
+    }
+}
+
+val videoScreens = setOf(Screen.MixSetup, Screen.TrimRegions, Screen.TrimNormal, Screen.SilenceSetup, Screen.VideoDenoiseSetup, Screen.ExtractAudio, Screen.ExportSetup)
+
+@Composable
+fun AudioPreviewScreen(vm: AppVm) {
+    val path = vm.resultPath
+    val ps = rememberPState(path?.let { File(it).toUri() })
+    val ctx = LocalContext.current
+    Page("معاينة الصوت", { vm.pop() }) {
+        if (ps != null) PlayerControls(ps, fine = false)
+        if (vm.resultNote.isNotEmpty()) InfoCard(vm.resultNote)
+        PrimaryButton("حفظ في المعرض (مجلد Music/Montajee)") {
+            if (path != null) startJob(vm, ctx, Job.SaveAudio(path, "Montajee"), vm.retry ?: Screen.AudioSection)
+        }
+        if (path != null && path.endsWith(".wav")) {
+            SecondaryButton("تحويل إلى M4A بحجم أصغر") {
+                startJob(vm, ctx, Job.AudioCut(File(path).toUri(), null), Screen.AudioSection)
+            }
+        }
+        SecondaryButton("تحويل هذا الصوت إلى فيديو بصورة") { vm.adoptResultAsAudio(); vm.push(Screen.ImageToVideoSetup) }
+        SecondaryButton("تطبيق ميزة أخرى على النتيجة") { vm.adoptResultAsAudio(); vm.goTo(Screen.Home, Screen.AudioSection) }
+        SecondaryButton("إعادة الإنشاء") { vm.retry?.let { vm.goTo(Screen.Home, if (it in videoScreens) Screen.VideoSection else Screen.AudioSection, it) } ?: vm.pop() }
+        SecondaryButton("بدء عملية أخرى") { vm.startOver(); vm.goTo(Screen.Home, Screen.AudioSection) }
+        SecondaryButton("إلغاء والعودة إلى الرئيسية") { vm.goHome() }
+    }
+}

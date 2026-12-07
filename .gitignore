@@ -1,0 +1,16 @@
+# Build output
+build/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+
+# Local machine paths
+local.properties
+
+# Signing material: never in the repo
+*.jks
+*.keystore
+*.p12
+*signing*.properties
+keystore.properties
