@@ -38,6 +38,10 @@ sealed interface Screen {
     data object Settings : Screen
     data object About : Screen
     data object Projects : Screen
+    data object SpeedChange : Screen
+    data object ImagesToVideo : Screen
+    data object BannedWords : Screen
+    data object Captions : Screen
 }
 
 class AppVm : ViewModel() {
@@ -50,6 +54,8 @@ class AppVm : ViewModel() {
     var music by mutableStateOf<Uri?>(null)
     var musicName by mutableStateOf<String?>(null)
     var mergeClips by mutableStateOf<List<Uri>>(emptyList())
+    var images by mutableStateOf<List<Uri>>(emptyList())
+    var captionLines by mutableStateOf<List<CaptionLine>>(emptyList())
     var image by mutableStateOf<Uri?>(null)
     var imageName by mutableStateOf<String?>(null)
 

@@ -27,9 +27,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.SpeedChangeEffect
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
@@ -130,6 +134,10 @@ class JobService : Service() {
         is Job.VideoDenoise -> "جارٍ إزالة الضوضاء من الفيديو"
         is Job.AudioDenoise -> "جارٍ إزالة الضوضاء من الصوت"
         is Job.ImageToVideo -> "جارٍ تحويل الصوت إلى فيديو"
+        is Job.Speed -> "جارٍ تعديل سرعة الفيديو"
+        is Job.ImagesToVideo -> "جارٍ إنشاء الفيديو من الصور"
+        is Job.MuteRange -> if (job.method == 2) "جارٍ قص المقطع" else "جارٍ حذف الكلمة من الصوت"
+        is Job.Captions -> "جارٍ طبع النص على الفيديو"
     }
 
     private fun describe(job: Job): Pair<String, String> = when (job) {
@@ -146,6 +154,10 @@ class JobService : Service() {
         is Job.ImageToVideo -> "صورة إلى فيديو" to "${job.width}×${job.height}"
         is Job.EchoRange -> "صدى على جزء" to ""
         is Job.SaveAudio -> "حفظ الصوت" to ""
+        is Job.Speed -> "تغيير السرعة" to "${job.rate}×"
+        is Job.ImagesToVideo -> "فيديو من الصور" to "${job.images.size} صورة"
+        is Job.MuteRange -> (if (job.method == 2) "قص مقطع" else "حذف كلمة") to "${(job.startMs / 1000)}-${(job.endMs / 1000)} ثانية"
+        is Job.Captions -> "نص على الفيديو" to "${job.lines.size} سطر"
     }
 
     private fun run(job: Job) {
@@ -185,6 +197,10 @@ class JobService : Service() {
                 is Job.Merge -> runMerge(job)
                 is Job.ConvertAudio -> runConvert(job)
                 is Job.EchoRange -> runEchoRange(job)
+                is Job.Speed -> runSpeed(job)
+                is Job.ImagesToVideo -> runImagesToVideo(job)
+                is Job.MuteRange -> runMuteRange(job)
+                is Job.Captions -> runCaptions(job)
             }
         } catch (e: Throwable) {
             CrashReporter.log(this, "job:$label", e)
@@ -312,6 +328,111 @@ class JobService : Service() {
         startTransformer(Composition.Builder(videoSeq, audioSeq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
             Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "الصدى من ${s / 1000} إلى ${e / 1000} ثانية، وباقي الصوت كما هو.")
             finish("اكتمل الصدى", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    // ---------- speed ----------
+
+    private fun runSpeed(j: Job.Speed) {
+        val info = readVideoInfo(this, j.video)
+        val rate = j.rate.coerceIn(0.25f, 4f)
+        val sonic = SonicAudioProcessor().apply { setSpeed(rate); setPitch(1f) }
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(j.video))
+            .setEffects(Effects(listOf(sonic), listOf(SpeedChangeEffect(rate))))
+            .build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "السرعة ${rate}×، والصوت متزامن مع الصورة.")
+            finish("اكتمل التعديل", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    // ---------- video from images ----------
+
+    private fun runImagesToVideo(j: Job.ImagesToVideo) {
+        if (j.images.isEmpty()) { fail("اختر صورة واحدة على الأقل."); return }
+        val perMs = j.perImageMs.coerceIn(500L, 20000L)
+        val items = j.images.map { u ->
+            EditedMediaItem.Builder(MediaItem.fromUri(u))
+                .setDurationUs(perMs * 1000L)
+                .setFrameRate(30)
+                .setEffects(Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(j.width, j.height, Presentation.LAYOUT_SCALE_TO_FIT))))
+                .build()
+        }
+        val vs = EditedMediaItemSequence.Builder(items).build()
+        val comp = if (j.audio != null) {
+            val d = readDurationMs(this, j.audio) * 1000L
+            val aud = EditedMediaItem.Builder(MediaItem.fromUri(j.audio)).setRemoveVideo(true)
+            if (d > 0) aud.setDurationUs(d)
+            val asq = EditedMediaItemSequence.Builder(aud.build()).setIsLooping(true).build()
+            Composition.Builder(vs, asq).build()
+        } else Composition.Builder(vs).build()
+        val px = j.width.toLong() * j.height
+        val br = (px * 30 * 0.16).toLong().coerceIn(2_000_000L, 60_000_000L).toInt()
+        val enc = DefaultEncoderFactory.Builder(this)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(br).build())
+            .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(192_000).build())
+            .setEnableFallback(true).build()
+        val out = newOut("mp4")
+        startTransformer(comp, out, enc, MimeTypes.VIDEO_H264) {
+            val secs = (perMs * j.images.size) / 1000
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "${j.images.size} صورة، حوالي $secs ثانية.")
+            finish("اكتمل إنشاء الفيديو", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    // ---------- forbidden word: silence, tone or cut ----------
+
+    private fun runMuteRange(j: Job.MuteRange) {
+        val dur = readDurationMs(this, j.video)
+        val s = j.startMs.coerceAtLeast(0)
+        val e = if (dur > 0) j.endMs.coerceAtMost(dur) else j.endMs
+        if (e - s < 100) { fail("المقطع المحدد قصير جدًا. وسّع البداية والنهاية."); return }
+        if (j.method == 2) {
+            val keep = ArrayList<Seg>()
+            if (s > 50) keep.add(Seg(0, s))
+            if (dur > 0 && dur - e > 50) keep.add(Seg(e, dur))
+            if (keep.isEmpty()) { fail("هذا الاختيار يحذف الفيديو كله. قلّل المقطع المحدد."); return }
+            runVideoCut(j.video, keep, Kind.VIDEO, "حُذف المقطع من ${s / 1000} إلى ${e / 1000} ثانية.")
+            return
+        }
+        if (hasAudioTrack(this, j.video) == false) { fail("هذا الفيديو لا يحتوي على صوت."); return }
+        val info = readVideoInfo(this, j.video)
+        val items = ArrayList<EditedMediaItem>()
+        if (s > 50) items.add(clipped(j.video, Seg(0, s), true))
+        val proc: AudioProcessor = if (j.method == 1) BeepProcessor(j.strength) else MuteProcessor(j.strength)
+        val mid = EditedMediaItem.Builder(
+            MediaItem.Builder().setUri(j.video).setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(s).setEndPositionMs(e).build()
+            ).build()
+        ).setRemoveVideo(true).setEffects(Effects(listOf(proc), emptyList())).build()
+        items.add(mid)
+        if (dur > 0 && dur - e > 50) items.add(clipped(j.video, Seg(e, dur), true))
+        val audioSeq = EditedMediaItemSequence.Builder(items).build()
+        val videoSeq = EditedMediaItemSequence.Builder(EditedMediaItem.Builder(MediaItem.fromUri(j.video)).build()).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(videoSeq, audioSeq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            val what = if (j.method == 1) "غُطّي المقطع بنغمة" else "أُسكت المقطع"
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "$what من ${s / 1000} إلى ${e / 1000} ثانية، وباقي الصوت كما هو.")
+            finish("اكتمل الحذف", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    // ---------- captions burned in ----------
+
+    private fun runCaptions(j: Job.Captions) {
+        if (j.lines.isEmpty()) { fail("أضف سطرًا واحدًا على الأقل."); return }
+        val info = readVideoInfo(this, j.video)
+        val h = info?.height ?: 1080
+        val w = info?.width ?: 1920
+        val px = (h * (j.sizePct.coerceIn(2f, 20f) / 100f)).toInt().coerceIn(12, maxOf(12, h / 3))
+        val overlay = TimedCaptionOverlay(j.lines, j.color, px, w, j.anchorX, j.anchorY)
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(j.video))
+            .setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf<TextureOverlay>(overlay))))).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "${j.lines.size} سطرًا مطبوعًا على الفيديو.")
+            finish("اكتمل طبع النص", "افتح منتاجي لمعاينة النتيجة")
         }
     }
 

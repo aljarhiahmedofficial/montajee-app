@@ -73,6 +73,10 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Settings -> "الإعدادات"
         Screen.About -> "حول التطبيق"
         Screen.Projects -> "المشاريع"
+        Screen.SpeedChange -> "تسريع وتبطيء"
+        Screen.ImagesToVideo -> "فيديو من الصور"
+        Screen.BannedWords -> "حذف الكلمات المحظورة"
+        Screen.Captions -> "شرح الفيديو"
     }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
@@ -106,6 +110,10 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Settings -> SettingsScreen(vm)
         Screen.About -> AboutScreen(vm)
         Screen.Projects -> ProjectsScreen(vm)
+        Screen.SpeedChange -> SpeedScreen(vm)
+        Screen.ImagesToVideo -> ImagesToVideoScreen(vm)
+        Screen.BannedWords -> BannedWordsScreen(vm)
+        Screen.Captions -> CaptionsScreen(vm)
     }
         UpdateOverlay(vm, ctx)
     }

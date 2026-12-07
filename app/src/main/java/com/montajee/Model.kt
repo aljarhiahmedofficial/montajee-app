@@ -58,7 +58,18 @@ sealed interface Job {
     data class ConvertAudio(val audio: Uri, val params: ConvertParams, val name: String) : Job
     /** Echo/reverb on one marked range of a video's audio; the rest stays untouched. */
     data class EchoRange(val video: Uri, val startMs: Long, val endMs: Long, val fx: FxParams) : Job
+    /** Speed the whole video up or down, audio kept in sync and pitch preserved. */
+    data class Speed(val video: Uri, val rate: Float) : Job
+    /** Build a video from still images shown one after another, with optional music. */
+    data class ImagesToVideo(val images: List<Uri>, val perImageMs: Long, val audio: Uri?, val width: Int, val height: Int) : Job
+    /** Silence, mask with a tone, or cut one marked range (used for forbidden words). */
+    data class MuteRange(val video: Uri, val startMs: Long, val endMs: Long, val method: Int, val strength: Float) : Job
+    /** Burn timed text lines into the video. */
+    data class Captions(val video: Uri, val lines: List<CaptionLine>, val color: Int, val sizePct: Float, val anchorX: Float, val anchorY: Float) : Job
 }
+
+/** One timed caption line. Times are milliseconds on the video timeline. */
+data class CaptionLine(val text: String, val startMs: Long, val endMs: Long)
 
 sealed interface JobUi {
     data object Idle : JobUi

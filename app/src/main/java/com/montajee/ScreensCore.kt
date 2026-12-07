@@ -143,6 +143,10 @@ fun VideoSectionScreen(vm: AppVm) {
         SectionCard("صدى على جزء من الصوت", "صدى أو ريفرب لمقطع محدد") { vm.push(Screen.EchoRange) }
         SectionCard("إزالة الضوضاء من الفيديو", "تنظيف صوت الفيديو") { vm.push(Screen.VideoDenoiseSetup) }
         SectionCard("استخراج الصوت من الفيديو", "ملف صوتي مستقل") { vm.push(Screen.ExtractAudio) }
+        SectionCard("حذف الكلمات المحظورة", "كتم أو قص كلمة من الصوت") { vm.push(Screen.BannedWords) }
+        SectionCard("تسريع الفيديو وتبطيئه", "سرعة مع صوت متزامن") { vm.push(Screen.SpeedChange) }
+        SectionCard("إنشاء فيديو من الصور", "صور متتابعة مع موسيقى") { vm.push(Screen.ImagesToVideo) }
+        SectionCard("شرح الفيديو", "نص مكتوب على الفيديو") { vm.push(Screen.Captions) }
         SectionCard("تصدير الفيديو النهائي", "العنوان والجودة والدقة") { vm.push(Screen.ExportSetup) }
     }
 }
