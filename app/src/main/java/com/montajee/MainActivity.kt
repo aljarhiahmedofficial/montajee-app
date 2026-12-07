@@ -72,6 +72,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioPreview -> "معاينة الصوت"
         Screen.Settings -> "الإعدادات"
         Screen.About -> "حول التطبيق"
+        Screen.Projects -> "المشاريع"
     }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
@@ -104,6 +105,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioPreview -> AudioPreviewScreen(vm)
         Screen.Settings -> SettingsScreen(vm)
         Screen.About -> AboutScreen(vm)
+        Screen.Projects -> ProjectsScreen(vm)
     }
         UpdateOverlay(vm, ctx)
     }

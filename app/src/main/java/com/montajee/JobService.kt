@@ -21,6 +21,7 @@ import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.FileProvider
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -93,6 +94,8 @@ class JobService : Service() {
     private var polling = false
     @Volatile private var cancelled = false
     private var label = ""
+    private var toolName = ""
+    private var settingsText = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -129,9 +132,28 @@ class JobService : Service() {
         is Job.ImageToVideo -> "جارٍ تحويل الصوت إلى فيديو"
     }
 
+    private fun describe(job: Job): Pair<String, String> = when (job) {
+        is Job.Export -> "تصدير الفيديو" to (if (job.shortSide == 0) "الدقة الأصلية" else "${job.shortSide}p")
+        is Job.Merge -> "دمج الفيديوهات" to "${job.clips.size} مقاطع"
+        is Job.Mix -> "خلفية صوتية" to ""
+        is Job.VideoCut -> "قص الفيديو" to ""
+        is Job.Silence -> "إزالة الصمت" to "${(job.strength * 100).toInt()}٪"
+        is Job.VideoDenoise -> "إزالة ضوضاء الفيديو" to "${(job.params.strength * 100).toInt()}٪"
+        is Job.AudioDenoise -> "إزالة ضوضاء الصوت" to "${(job.params.strength * 100).toInt()}٪"
+        is Job.AudioFx -> "صدى وترددات" to ""
+        is Job.AudioCut -> "قص الصوت" to ""
+        is Job.ConvertAudio -> "تحويل الصيغة" to job.params.format.uppercase()
+        is Job.ImageToVideo -> "صورة إلى فيديو" to "${job.width}×${job.height}"
+        is Job.EchoRange -> "صدى على جزء" to ""
+        is Job.SaveAudio -> "حفظ الصوت" to ""
+    }
+
     private fun run(job: Job) {
         cancelled = false
         label = labelOf(job)
+        val (tn, st) = describe(job)
+        toolName = tn
+        settingsText = st
         Bus.fgsOk.value = true
         Bus.job.value = JobUi.Running(label, 0)
         val fgOk = skipFgs || goForeground(buildNotification(label, 0, true))
@@ -376,9 +398,10 @@ class JobService : Service() {
                 try {
                     val safe = j.title.trim().replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().ifEmpty { "Montajee" }
                     val name = safe.take(60) + "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
-                    val disp = saveToStore(out, Kind.VIDEO, name, "video/mp4", j.title.trim(), j.details.trim())
+                    val (disp, uri) = saveToStore(out, Kind.VIDEO, name, "video/mp4", j.title.trim(), j.details.trim())
+                    Projects.add(this, uri?.toString() ?: "", disp, Kind.VIDEO, toolName, settingsText)
                     handler.post {
-                        Bus.job.value = JobUi.Saved(disp, Kind.VIDEO)
+                        Bus.job.value = JobUi.Saved(disp, Kind.VIDEO, uri?.toString() ?: "")
                         finish("تم حفظ الفيديو", "المجلد: Movies/Montajee")
                     }
                 } catch (e: Exception) {
@@ -473,8 +496,9 @@ class JobService : Service() {
                 val mime = when (ext) { "wav" -> "audio/x-wav"; "m4a", "mp4" -> "audio/mp4"; else -> "audio/mpeg" }
                 val name = j.displayName.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().ifEmpty { "Montajee" } +
                     "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + "." + ext
-                val disp = saveToStore(src, Kind.AUDIO, name, mime, null, null)
-                handler.post { Bus.job.value = JobUi.Saved(disp, Kind.AUDIO); finish("تم حفظ الصوت", "المجلد: Music/Montajee") }
+                val (disp, uri) = saveToStore(src, Kind.AUDIO, name, mime, null, null)
+                Projects.add(this, uri?.toString() ?: "", disp, Kind.AUDIO, toolName, settingsText)
+                handler.post { Bus.job.value = JobUi.Saved(disp, Kind.AUDIO, uri?.toString() ?: ""); finish("تم حفظ الصوت", "المجلد: Music/Montajee") }
             } catch (e: Exception) {
                 handler.post { fail("تعذّر حفظ الصوت (${e.javaClass.simpleName}).") }
             }
@@ -551,7 +575,7 @@ class JobService : Service() {
 
     // ---------- MediaStore ----------
 
-    private fun saveToStore(src: File, kind: Kind, name: String, mime: String, title: String?, details: String?): String {
+    private fun saveToStore(src: File, kind: Kind, name: String, mime: String, title: String?, details: String?): Pair<String, Uri?> {
         val folder = if (kind == Kind.VIDEO) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
         if (Build.VERSION.SDK_INT >= 29) {
             val cv = ContentValues().apply {
@@ -570,13 +594,17 @@ class JobService : Service() {
             } catch (e: Exception) {
                 contentResolver.delete(uri, null, null); throw e
             }
+            return "$folder/Montajee/$name" to uri
         } else {
             val dir = File(Environment.getExternalStoragePublicDirectory(folder), "Montajee").apply { mkdirs() }
             val dst = File(dir, name)
             src.inputStream().use { i -> dst.outputStream().use { o -> i.copyTo(o) } }
             MediaScannerConnection.scanFile(this, arrayOf(dst.absolutePath), arrayOf(mime), null)
+            val shareUri = try {
+                FileProvider.getUriForFile(this, "com.montajee.fileprovider", dst)
+            } catch (e: Exception) { null }
+            return "$folder/Montajee/$name" to shareUri
         }
-        return "$folder/Montajee/$name"
     }
 
     // ---------- notification ----------

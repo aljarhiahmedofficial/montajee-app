@@ -127,6 +127,7 @@ fun HomeScreen(vm: AppVm) {
         Spacer(Modifier.height(4.dp))
         SectionCard("منتج الفيديو") { vm.push(Screen.VideoSection) }
         SectionCard("منتج الصوت") { vm.push(Screen.AudioSection) }
+        SectionCard("المشاريع") { vm.push(Screen.Projects) }
         SectionCard("الإعدادات") { vm.push(Screen.Settings) }
     }
 }

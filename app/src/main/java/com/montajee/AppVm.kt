@@ -36,6 +36,7 @@ sealed interface Screen {
     data object AudioPreview : Screen
     data object Settings : Screen
     data object About : Screen
+    data object Projects : Screen
 }
 
 class AppVm : ViewModel() {

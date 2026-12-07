@@ -64,7 +64,7 @@ sealed interface JobUi {
     data object Idle : JobUi
     data class Running(val label: String, val progress: Int) : JobUi
     data class Done(val path: String, val kind: Kind, val note: String = "") : JobUi
-    data class Saved(val displayPath: String, val kind: Kind) : JobUi
+    data class Saved(val displayPath: String, val kind: Kind, val uri: String = "") : JobUi
     data class Failed(val message: String) : JobUi
 }
 
