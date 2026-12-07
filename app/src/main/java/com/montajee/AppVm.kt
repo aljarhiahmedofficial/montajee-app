@@ -28,6 +28,7 @@ sealed interface Screen {
     data object AudioTrim : Screen
     data object Recorder : Screen
     data object AudioDenoiseSetup : Screen
+    data object ConvertAudio : Screen
     data object ImageToVideoSetup : Screen
     data object Progress : Screen
     data object VideoPreview : Screen

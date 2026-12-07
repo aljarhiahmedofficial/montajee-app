@@ -122,6 +122,7 @@ class JobService : Service() {
         is Job.AudioCut -> "جارٍ معالجة الصوت"
         is Job.SaveAudio -> "جارٍ حفظ الصوت"
         is Job.Merge -> "جارٍ دمج الفيديوهات"
+        is Job.ConvertAudio -> "جارٍ تحويل الصيغة"
         is Job.VideoDenoise -> "جارٍ إزالة الضوضاء من الفيديو"
         is Job.AudioDenoise -> "جارٍ إزالة الضوضاء من الصوت"
         is Job.ImageToVideo -> "جارٍ تحويل الصوت إلى فيديو"
@@ -159,6 +160,7 @@ class JobService : Service() {
                 is Job.AudioDenoise -> runAudioDenoise(job)
                 is Job.ImageToVideo -> runImageToVideo(job)
                 is Job.Merge -> runMerge(job)
+                is Job.ConvertAudio -> runConvert(job)
             }
         } catch (e: Throwable) {
             CrashReporter.log(this, "job:$label", e)
@@ -257,6 +259,31 @@ class JobService : Service() {
                 val note = "تم حذف ${removed / 1000} ثانية من الصمت (حوالي ${if (gaps < 0) 0 else gaps + 1} مقطع متبقٍ)."
                 Bus.job.value = JobUi.Running(label, 0)
                 try { runVideoCut(j.video, keep, Kind.VIDEO, note) } catch (e: Exception) { fail("تعذّر بدء القص (${e.javaClass.simpleName}).") }
+            }
+        }
+    }
+
+    // ---------- format conversion ----------
+
+    private fun runConvert(j: Job.ConvertAudio) {
+        val out = newOut(j.params.format)
+        thread {
+            try {
+                AudioConvert.convert(this, j.audio, out, j.params, { cancelled }) { p ->
+                    handler.post { if (!cancelled) {
+                        Bus.job.value = JobUi.Running(label, p)
+                        notify(buildNotification(label, p, false))
+                    } }
+                }
+                handler.post {
+                    if (cancelled) return@post
+                    val note = "${j.params.format.uppercase()} · ${j.params.bitrateKbps} kbps · ${j.params.sampleRate / 1000} كيلوهرتز · ${if (j.params.mono) "أحادي" else "ستيريو"}"
+                    Bus.job.value = JobUi.Done(out.absolutePath, Kind.AUDIO, note)
+                    finish("اكتمل التحويل", "افتح منتاجي للاستماع إلى النتيجة")
+                }
+            } catch (e: Throwable) {
+                CrashReporter.log(this, "convert", e)
+                handler.post { if (!cancelled) fail(e.message ?: "تعذّر تحويل الصيغة.") }
             }
         }
     }

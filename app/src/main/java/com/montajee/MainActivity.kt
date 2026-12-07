@@ -64,6 +64,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioTrim -> "قص الصوت"
         Screen.Recorder -> "التسجيل"
         Screen.AudioDenoiseSetup -> "إزالة ضوضاء الصوت"
+        Screen.ConvertAudio -> "تحويل صيغة الصوت"
         Screen.ImageToVideoSetup -> "صوت إلى فيديو"
         Screen.Progress -> "المعالجة"
         Screen.VideoPreview -> "معاينة الفيديو"
@@ -93,6 +94,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioTrim -> AudioTrimScreen(vm)
         Screen.Recorder -> RecorderScreen(vm)
         Screen.AudioDenoiseSetup -> AudioDenoiseScreen(vm)
+        Screen.ConvertAudio -> ConvertAudioScreen(vm)
         Screen.ImageToVideoSetup -> ImageToVideoScreen(vm)
         Screen.Progress -> ProgressScreen(vm, activity)
         Screen.VideoPreview -> VideoPreviewScreen(vm)

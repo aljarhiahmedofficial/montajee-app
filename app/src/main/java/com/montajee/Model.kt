@@ -55,6 +55,7 @@ sealed interface Job {
     data class SaveAudio(val path: String, val displayName: String) : Job
     /** Join several clips in order into one file, normalised to the first clip's size. */
     data class Merge(val clips: List<Uri>) : Job
+    data class ConvertAudio(val audio: Uri, val params: ConvertParams, val name: String) : Job
 }
 
 sealed interface JobUi {

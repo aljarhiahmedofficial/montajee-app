@@ -105,6 +105,34 @@ fun AudioDenoiseScreen(vm: AppVm) {
 }
 
 @Composable
+fun ConvertAudioScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    val formats = listOf("mp3", "wav", "m4a")
+    var format by remember { mutableStateOf("mp3") }
+    var bitrate by remember { mutableStateOf(192) }
+    var rate by remember { mutableStateOf(44100) }
+    var mono by remember { mutableStateOf(false) }
+    fun fmtLabel(f: String) = when (f) {
+        "mp3" -> "MP3 (أصغر حجم)"
+        "wav" -> "WAV (بدون ضغط)"
+        else -> "M4A (AAC)"
+    }
+    Page("تحويل صيغة الصوت", { vm.pop() }) {
+        AudioInput(vm)
+        ChoiceGroup("الصيغة", formats, format, { fmtLabel(it) }) { format = it }
+        if (format != "wav") {
+            ChoiceGroup("جودة الصوت", listOf(96, 128, 192, 320), bitrate, { "$it كيلوبت/ثانية" }) { bitrate = it }
+        }
+        ChoiceGroup("معدل العينات", listOf(44100, 48000), rate, { if (it == 44100) "44.1 كيلوهرتز" else "48 كيلوهرتز" }) { rate = it }
+        ChoiceGroup("القنوات", listOf(false, true), mono, { if (it) "أحادي" else "ستيريو" }) { mono = it }
+        InfoCard("ملف واحد فقط يُحوَّل في كل مرة، ثم تعاينه وتحفظه في Music/Montajee.")
+        PrimaryButton("بدء التحويل", enabled = vm.audio != null) {
+            startJob(vm, ctx, Job.ConvertAudio(vm.audio!!, ConvertParams(format, bitrate, rate, mono), "Montajee"), Screen.ConvertAudio)
+        }
+    }
+}
+
+@Composable
 fun AudioTrimScreen(vm: AppVm) {
     val ctx = LocalContext.current
     var keepMode by remember { mutableStateOf(true) }

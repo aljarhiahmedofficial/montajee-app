@@ -143,6 +143,7 @@ fun AudioSectionScreen(vm: AppVm) {
         SectionCard("قص الصوت", "موجة مرئية وعلامات") { vm.push(Screen.AudioTrim) }
         SectionCard("تسجيل الصوت", "من المايكروفون") { vm.push(Screen.Recorder) }
         SectionCard("إزالة الضوضاء من الصوت", "تنظيف الصوت") { vm.push(Screen.AudioDenoiseSetup) }
+        SectionCard("تحويل صيغة الصوت", "MP3، WAV، M4A") { vm.push(Screen.ConvertAudio) }
         SectionCard("تحويل الصوت إلى فيديو", "صورة ثابتة مع صوت") { vm.push(Screen.ImageToVideoSetup) }
     }
 }
@@ -278,6 +279,7 @@ fun SettingsScreen(vm: AppVm) {
             InfoCard(CrashReporter.summary(ctx))
         }
         InfoCard("التطبيق يتحقق من التحديثات من هنا وعند الفتح. لن يزعجك أي تنبيه بعد اختيار «لاحقًا» لنفس الإصدار.")
+        InfoCard("يستخدم التطبيق مكتبة LAME مفتوحة المصدر لترميز MP3 برخصة LGPL، ونص الترخيص مرفق داخل التطبيق.")
         SectionCard("تواصل معنا") {
             val wa = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/201007923815"))
             try {
