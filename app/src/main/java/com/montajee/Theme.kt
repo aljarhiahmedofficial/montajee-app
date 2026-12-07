@@ -16,12 +16,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 
-val Teal = Color(0xFF2F6F6A)
-val TealSoft = Color(0xFFD6EBE8)
-val Lavender = Color(0xFF5E5A8C)
-val LavenderSoft = Color(0xFFE6E4F3)
+val Teal = Color(0xFF2A625E)
+val TealSoft = Color(0xFFDDEEEA)
+val Lavender = Color(0xFF5B5786)
+val LavenderSoft = Color(0xFFEAE8F4)
 val Ink = Color(0xFF1F2D2B)
-val Paper = Color(0xFFF5F8F7)
+val Paper = Color(0xFFF4F7F6)
 
 private val Scheme = lightColorScheme(
     primary = Teal,
@@ -36,7 +36,9 @@ private val Scheme = lightColorScheme(
     onBackground = Ink,
     surface = Color.White,
     onSurface = Ink,
-    surfaceVariant = Color(0xFFE3EEEC),
+    surfaceVariant = Color(0xFFE7F1EF),
+    surfaceContainerHighest = Color(0xFFEDF4F2),
+    outlineVariant = Color(0xFFD3E0DE),
     onSurfaceVariant = Color(0xFF3D4F4C),
     error = Color(0xFFB3261E),
     outline = Color(0xFF6F7F7C),

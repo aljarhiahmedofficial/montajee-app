@@ -41,6 +41,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import java.io.File
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 @Composable
 fun PermissionsScreen(vm: AppVm) {
@@ -97,11 +99,13 @@ fun WelcomeScreen(vm: AppVm, activity: ComponentActivity) {
 fun SectionCard(title: String, desc: String = "", onClick: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, Teal.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.large,
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(role = Role.Button, onClick = onClick),
     ) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = Teal)
+            Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
             if (desc.isNotEmpty()) Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -177,7 +181,12 @@ fun ProgressScreen(vm: AppVm, activity: ComponentActivity) {
         when (val s = st) {
             is JobUi.Running -> {
                 Text(s.label, style = MaterialTheme.typography.titleLarge)
-                LinearProgressIndicator(progress = { s.progress / 100f }, modifier = Modifier.fillMaxWidth().height(10.dp))
+                LinearProgressIndicator(
+                    progress = { s.progress / 100f },
+                    modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(6.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
                 Text("نسبة الإنجاز: ${s.progress}٪", style = MaterialTheme.typography.titleMedium)
                 val bucket = (s.progress / 25) * 25
                 Text("تقدم المعالجة تقريبًا: $bucket٪", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },

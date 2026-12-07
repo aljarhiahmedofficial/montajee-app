@@ -46,6 +46,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.math.roundToInt
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.background
 
 fun displayName(ctx: Context, uri: Uri): String {
     if (uri.scheme == "file") return uri.lastPathSegment ?: "ملف"
@@ -95,9 +97,11 @@ fun rememberPicker(mimes: Array<String>, onPicked: (Uri, String) -> Unit): () ->
 
 @Composable
 fun Page(title: String, onBack: (() -> Unit)?, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBack != null) {
@@ -108,10 +112,11 @@ fun Page(title: String, onBack: (() -> Unit)?, content: @Composable androidx.com
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
             )
         }
+        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) { content(); Spacer(Modifier.height(24.dp)) }
+        ) { content(); Spacer(Modifier.height(28.dp)) }
     }
 }
 
@@ -121,6 +126,13 @@ fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
         onClick = onClick, enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         shape = MaterialTheme.shapes.medium,
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            disabledContentColor = MaterialTheme.colorScheme.outline,
+        ),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
 
@@ -130,7 +142,8 @@ fun SecondaryButton(text: String, enabled: Boolean = true, modifier: Modifier = 
         onClick = onClick, enabled = enabled,
         modifier = modifier.heightIn(min = 52.dp),
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        border = BorderStroke(1.5.dp, if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outlineVariant),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
 
@@ -142,19 +155,23 @@ fun SectionTitle(text: String) {
 @Composable
 fun InfoCard(text: String) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        shape = MaterialTheme.shapes.small,
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier.fillMaxWidth(),
-    ) { Text(text, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
+    ) { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.bodyMedium) }
 }
 
 @Composable
 fun PickRow(label: String, value: String?, buttonText: String, onPick: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = MaterialTheme.shapes.medium,
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, style = MaterialTheme.typography.titleMedium)
             Text(value ?: "لم يتم الاختيار بعد", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SecondaryButton(buttonText, onClick = onPick)
