@@ -77,6 +77,8 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.ImagesToVideo -> "فيديو من الصور"
         Screen.BannedWords -> "حذف الكلمات المحظورة"
         Screen.Captions -> "شرح الفيديو"
+        Screen.EnhanceVideo -> "تحسين صوت الفيديو"
+        Screen.EnhanceAudio -> "تحسين الصوت"
     }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
@@ -114,6 +116,8 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.ImagesToVideo -> ImagesToVideoScreen(vm)
         Screen.BannedWords -> BannedWordsScreen(vm)
         Screen.Captions -> CaptionsScreen(vm)
+        Screen.EnhanceVideo -> EnhanceScreen(vm, true)
+        Screen.EnhanceAudio -> EnhanceScreen(vm, false)
     }
         UpdateOverlay(vm, ctx)
     }

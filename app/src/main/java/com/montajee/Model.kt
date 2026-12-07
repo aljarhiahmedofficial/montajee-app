@@ -64,6 +64,8 @@ sealed interface Job {
     data class ImagesToVideo(val images: List<Uri>, val perImageMs: Long, val audio: Uri?, val width: Int, val height: Int) : Job
     /** Silence, mask with a tone, or cut one marked range (used for forbidden words). */
     data class MuteRange(val video: Uri, val startMs: Long, val endMs: Long, val method: Int, val strength: Float) : Job
+    /** Loudness normalisation, noise/hum removal, EQ and compression for a video's audio or an audio file. */
+    data class Enhance(val uri: Uri, val isVideo: Boolean, val params: EnhanceParams) : Job
     /** Burn timed text lines into the video. */
     data class Captions(val video: Uri, val lines: List<CaptionLine>, val color: Int, val sizePct: Float, val anchorX: Float, val anchorY: Float) : Job
 }

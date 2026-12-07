@@ -138,6 +138,7 @@ class JobService : Service() {
         is Job.ImagesToVideo -> "جارٍ إنشاء الفيديو من الصور"
         is Job.MuteRange -> if (job.method == 2) "جارٍ قص المقطع" else "جارٍ حذف الكلمة من الصوت"
         is Job.Captions -> "جارٍ طبع النص على الفيديو"
+        is Job.Enhance -> "جارٍ تحسين الصوت"
     }
 
     private fun describe(job: Job): Pair<String, String> = when (job) {
@@ -158,6 +159,7 @@ class JobService : Service() {
         is Job.ImagesToVideo -> "فيديو من الصور" to "${job.images.size} صورة"
         is Job.MuteRange -> (if (job.method == 2) "قص مقطع" else "حذف كلمة") to "${(job.startMs / 1000)}-${(job.endMs / 1000)} ثانية"
         is Job.Captions -> "نص على الفيديو" to "${job.lines.size} سطر"
+        is Job.Enhance -> "تحسين الصوت" to "${(job.params.strength * 100).toInt()}٪"
     }
 
     private fun run(job: Job) {
@@ -201,6 +203,7 @@ class JobService : Service() {
                 is Job.ImagesToVideo -> runImagesToVideo(job)
                 is Job.MuteRange -> runMuteRange(job)
                 is Job.Captions -> runCaptions(job)
+                is Job.Enhance -> runEnhance(job)
             }
         } catch (e: Throwable) {
             CrashReporter.log(this, "job:$label", e)
@@ -328,6 +331,31 @@ class JobService : Service() {
         startTransformer(Composition.Builder(videoSeq, audioSeq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
             Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "الصدى من ${s / 1000} إلى ${e / 1000} ثانية، وباقي الصوت كما هو.")
             finish("اكتمل الصدى", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    // ---------- audio enhancement ----------
+
+    private fun runEnhance(j: Job.Enhance) {
+        if (hasAudioTrack(this, j.uri) == false) { fail("هذا الملف لا يحتوي على صوت. اختر ملفًا فيه صوت."); return }
+        val note = "المستوى رُفع إلى ${j.params.targetDb.toInt()} ديسيبل، مع تنقية الصوت وتوحيد حدته."
+        if (j.isVideo) {
+            val info = readVideoInfo(this, j.uri)
+            val item = EditedMediaItem.Builder(MediaItem.fromUri(j.uri))
+                .setEffects(Effects(listOf(EnhanceProcessor(j.params.copy())), emptyList())).build()
+            val out = newOut("mp4")
+            startTransformer(Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+                Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, note)
+                finish("اكتمل تحسين الصوت", "افتح منتاجي لمعاينة النتيجة")
+            }
+        } else {
+            val item = EditedMediaItem.Builder(MediaItem.fromUri(j.uri)).setRemoveVideo(true)
+                .setEffects(Effects(listOf(EnhanceProcessor(j.params.copy())), emptyList())).build()
+            val out = newOut("m4a")
+            startTransformer(Composition.Builder(EditedMediaItemSequence.Builder(item).build()).build(), out, audioEncoder(), null) {
+                Bus.job.value = JobUi.Done(out.absolutePath, Kind.AUDIO, note)
+                finish("اكتمل تحسين الصوت", "افتح منتاجي للاستماع إلى النتيجة")
+            }
         }
     }
 

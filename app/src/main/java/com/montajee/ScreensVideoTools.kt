@@ -360,3 +360,45 @@ fun CaptionsScreen(vm: AppVm) {
         }
     }
 }
+
+// ---------------------------------------------------------------- audio enhancement
+
+@Composable
+fun EnhanceScreen(vm: AppVm, video: Boolean) {
+    val ctx = LocalContext.current
+    val p = remember { EnhanceParams() }
+    var strength by remember { mutableFloatStateOf(0.6f) }
+    var target by remember { mutableFloatStateOf(-18f) }
+    var on by remember { mutableStateOf(true) }
+    LaunchedEffect(strength, target, on) {
+        p.strength = strength
+        p.targetDb = target
+        p.enabled = on
+    }
+    val uri = if (video) vm.video else vm.audio
+    val ps = rememberPState(uri, audioFx = { arrayOf(EnhanceProcessor(p)) })
+    val targets = listOf(
+        -20f to "هادئ (أأمن من التشويه)",
+        -18f to "متوازن",
+        -15f to "عالٍ",
+    )
+    Page(if (video) "تحسين صوت الفيديو" else "تحسين الصوت", { vm.pop() }) {
+        if (video) VideoInput(vm) else AudioInput(vm)
+        if (ps != null) {
+            if (video) VideoSurface(ps)
+            PlayerControls(ps, fine = false)
+        }
+        SwitchRow("تطبيق التحسين في المعاينة", on) { on = it }
+        LabeledSlider("قوة التحسين", strength, 0.1f..1f, 0.05f, ::pct) { strength = it }
+        ChoiceGroup("مستوى الصوت النهائي", targets, targets.firstOrNull { it.first == target } ?: targets[1], { it.second }) { target = it.first }
+        InfoCard("يُرفع الصوت الخافت إلى المستوى المختار، ويُزال الطنين والهسيس، ويُوحَّد فرق الصوت بين الكلام القريب والبعيد. أوقف المفتاح واسمع نفس الموضع للمقارنة.")
+        Text(
+            "المعاينة تعمل بنفس المحرك المستخدم في الحفظ، لكن الملف النهائي أدق.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrimaryButton("تحسين وحفظ النتيجة", enabled = uri != null) {
+            startJob(vm, ctx, Job.Enhance(uri!!, video, p.copy()), if (video) Screen.EnhanceVideo else Screen.EnhanceAudio)
+        }
+    }
+}

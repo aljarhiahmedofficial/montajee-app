@@ -143,6 +143,7 @@ fun VideoSectionScreen(vm: AppVm) {
         SectionCard("صدى على جزء من الصوت", "صدى أو ريفرب لمقطع محدد") { vm.push(Screen.EchoRange) }
         SectionCard("إزالة الضوضاء من الفيديو", "تنظيف صوت الفيديو") { vm.push(Screen.VideoDenoiseSetup) }
         SectionCard("استخراج الصوت من الفيديو", "ملف صوتي مستقل") { vm.push(Screen.ExtractAudio) }
+        SectionCard("تحسين صوت الفيديو", "رفع الصوت وتنقيته") { vm.push(Screen.EnhanceVideo) }
         SectionCard("حذف الكلمات المحظورة", "كتم أو قص كلمة من الصوت") { vm.push(Screen.BannedWords) }
         SectionCard("تسريع الفيديو وتبطيئه", "سرعة مع صوت متزامن") { vm.push(Screen.SpeedChange) }
         SectionCard("إنشاء فيديو من الصور", "صور متتابعة مع موسيقى") { vm.push(Screen.ImagesToVideo) }
@@ -158,6 +159,7 @@ fun AudioSectionScreen(vm: AppVm) {
         SectionCard("إضافة صدى وترددات", "صدى ومعادل ترددات") { vm.push(Screen.FxSetup) }
         SectionCard("قص الصوت", "موجة مرئية وعلامات") { vm.push(Screen.AudioTrim) }
         SectionCard("تسجيل الصوت", "من المايكروفون") { vm.push(Screen.Recorder) }
+        SectionCard("تحسين الصوت", "رفع الصوت وتنقيته") { vm.push(Screen.EnhanceAudio) }
         SectionCard("إزالة الضوضاء من الصوت", "تنظيف الصوت") { vm.push(Screen.AudioDenoiseSetup) }
         SectionCard("تحويل صيغة الصوت", "MP3، WAV، M4A") { vm.push(Screen.ConvertAudio) }
         SectionCard("تحويل الصوت إلى فيديو", "صورة ثابتة مع صوت") { vm.push(Screen.ImageToVideoSetup) }

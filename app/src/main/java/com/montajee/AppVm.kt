@@ -42,6 +42,8 @@ sealed interface Screen {
     data object ImagesToVideo : Screen
     data object BannedWords : Screen
     data object Captions : Screen
+    data object EnhanceVideo : Screen
+    data object EnhanceAudio : Screen
 }
 
 class AppVm : ViewModel() {
