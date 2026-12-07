@@ -6,21 +6,31 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -106,48 +116,102 @@ object Updater {
         }.start()
     }
 
-    fun download(ctx: Context, info: UpdateInfo, onProgress: (Int) -> Unit, onDone: (File?) -> Unit) {
+    /**
+     * Downloads the APK, reporting (bytesRead, totalBytes) as it goes and then either the
+     * finished file or an Arabic message saying why it failed.
+     */
+    fun download(
+        ctx: Context,
+        info: UpdateInfo,
+        onProgress: (Long, Long) -> Unit,
+        onDone: (File?, String?) -> Unit,
+    ) {
         Thread {
             var out: File? = null
+            var err: String? = null
             try {
                 val dir = File(ctx.cacheDir, "updates")
-                dir.mkdirs()
-                dir.listFiles()?.forEach { it.delete() }
-                val f = File(dir, "montajee.apk")
-                val c = URL(info.apkUrl).openConnection() as HttpURLConnection
-                c.connectTimeout = 15000
-                c.readTimeout = 30000
-                c.instanceFollowRedirects = true
-                c.setRequestProperty("User-Agent", "montajee-android")
-                if (c.responseCode == 200) {
-                    val total = if (info.size > 0) info.size else c.contentLengthLong
-                    c.inputStream.use { input ->
-                        f.outputStream().use { o ->
-                            val buf = ByteArray(64 * 1024)
-                            var read = 0L
-                            var lastPct = -1
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                o.write(buf, 0, n)
-                                read += n
-                                if (total > 0) {
-                                    val pct = ((read * 100) / total).toInt().coerceIn(0, 100)
-                                    if (pct != lastPct) {
-                                        lastPct = pct
-                                        main.post { onProgress(pct) }
+                if (!dir.exists()) dir.mkdirs()
+                dir.listFiles()?.forEach { runCatching { it.delete() } }
+                val need = if (info.size > 0) info.size * 2 else 40L * 1048576L
+                if (dir.usableSpace in 1 until need) {
+                    err = "لا توجد مساحة كافية على الهاتف لتنزيل التحديث. افرغ بعض المساحة وحاول مرة أخرى."
+                } else {
+                    val f = File(dir, "montajee.apk")
+                    var url = info.apkUrl
+                    var conn: HttpURLConnection? = null
+                    var hops = 0
+                    while (hops < 6) {
+                        val c = URL(url).openConnection() as HttpURLConnection
+                        c.connectTimeout = 15000
+                        c.readTimeout = 20000
+                        c.instanceFollowRedirects = false
+                        c.setRequestProperty("User-Agent", "montajee-android")
+                        c.setRequestProperty("Accept", "application/octet-stream")
+                        val code = c.responseCode
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            val loc = c.getHeaderField("Location")
+                            c.disconnect()
+                            if (loc.isNullOrBlank()) break
+                            url = if (loc.startsWith("http")) loc else URL(URL(url), loc).toString()
+                            hops++
+                            continue
+                        }
+                        conn = c
+                        break
+                    }
+                    val c = conn
+                    if (c == null) {
+                        err = "تعذر الوصول إلى ملف التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
+                    } else if (c.responseCode != 200) {
+                        c.disconnect()
+                        err = "تعذر تنزيل التحديث من الخادم. حاول مرة أخرى بعد قليل."
+                    } else {
+                        val total = if (info.size > 0) info.size else c.contentLengthLong
+                        main.post { onProgress(0L, if (total > 0) total else 0L) }
+                        c.inputStream.use { input ->
+                            f.outputStream().use { o ->
+                                val buf = ByteArray(64 * 1024)
+                                var read = 0L
+                                var lastPct = -1
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    o.write(buf, 0, n)
+                                    read += n
+                                    if (total > 0) {
+                                        val pct = ((read * 100) / total).toInt().coerceIn(0, 100)
+                                        if (pct != lastPct) {
+                                            lastPct = pct
+                                            val r = read
+                                            main.post { onProgress(r, total) }
+                                        }
+                                    } else {
+                                        val r = read
+                                        main.post { onProgress(r, 0L) }
                                     }
                                 }
+                                o.flush()
                             }
                         }
+                        c.disconnect()
+                        val got = f.length()
+                        if (got <= 0) {
+                            err = "تعذر تنزيل التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
+                        } else if (info.size > 0 && got != info.size) {
+                            err = "لم يكتمل تنزيل التحديث. حاول مرة أخرى."
+                        } else {
+                            out = f
+                        }
+                        if (out == null) runCatching { f.delete() }
                     }
-                    out = f
                 }
-                c.disconnect()
-            } catch (_: Throwable) {
-                out = null
+            } catch (t: Throwable) {
+                err = "تعذر تنزيل التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
             }
-            main.post { onDone(out) }
+            val f = out
+            val e = err
+            main.post { onDone(f, e) }
         }.start()
     }
 
@@ -178,9 +242,15 @@ object Updater {
     }
 }
 
+private fun mb(v: Long): String = String.format(Locale.US, "%.1f", v / 1048576.0)
+
 @Composable
 fun UpdateOverlay(vm: AppVm, ctx: Context) {
     val info = vm.updateInfo ?: return
+    if (vm.updateDownloading || vm.updateReady || vm.updateError.isNotBlank()) {
+        UpdateScreen(vm, ctx, info)
+        return
+    }
     AlertDialog(
         onDismissRequest = { },
         title = { Text("تحديث جديد متاح") },
@@ -188,42 +258,80 @@ fun UpdateOverlay(vm: AppVm, ctx: Context) {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 Text("الإصدار ${info.version}", style = MaterialTheme.typography.titleMedium)
                 if (info.size > 0) {
-                    val mb = String.format(Locale.US, "%.1f", info.size / 1048576.0)
-                    Text("حجم التحديث: $mb ميجا", style = MaterialTheme.typography.bodyMedium,
+                    Text("حجم التحديث: ${mb(info.size)} ميجا", style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(8.dp))
-                if (vm.updateDownloading) {
-                    Text(
-                        "جارٍ تنزيل التحديث: ${vm.updateProgress}٪",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { vm.updateProgress / 100f },
-                        modifier = Modifier.fillMaxWidth().height(8.dp),
-                    )
-                } else {
-                    if (info.notes.isNotBlank()) {
-                        Text(info.notes, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    if (vm.updateStatus.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(vm.updateStatus, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                    }
+                if (info.notes.isNotBlank()) {
+                    Text(info.notes, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (vm.updateStatus.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(vm.updateStatus, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { vm.startUpdate(ctx) }, enabled = !vm.updateDownloading) {
-                Text("تحديث الآن")
-            }
+            TextButton(onClick = { vm.startUpdate(ctx) }) { Text("تحديث الآن") }
         },
         dismissButton = {
-            TextButton(onClick = { vm.laterUpdate(ctx) }, enabled = !vm.updateDownloading) {
-                Text("لاحقًا")
-            }
+            TextButton(onClick = { vm.laterUpdate(ctx) }) { Text("لاحقًا") }
         },
     )
+}
+
+@Composable
+private fun UpdateScreen(vm: AppVm, ctx: Context, info: UpdateInfo) {
+    val total = if (vm.updateTotal > 0) vm.updateTotal else info.size
+    BackHandler(enabled = !vm.updateDownloading) { vm.closeUpdate() }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                when {
+                    vm.updateDownloading -> "جارٍ تنزيل التحديث"
+                    vm.updateReady -> "تم تنزيل التحديث"
+                    else -> "تعذر تنزيل التحديث"
+                },
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+            )
+            Text("الإصدار ${info.version}", style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (vm.updateDownloading) {
+                Text("${vm.updateProgress}٪", style = MaterialTheme.typography.headlineLarge)
+                LinearProgressIndicator(
+                    progress = { vm.updateProgress / 100f },
+                    modifier = Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)),
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+                if (total > 0) {
+                    Text("${mb(vm.updateBytes)} من ${mb(total)} ميجا",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text("${mb(vm.updateBytes)} ميجا", style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                InfoCard("اترك التطبيق مفتوحًا حتى ينتهي التنزيل.")
+            }
+
+            if (vm.updateReady) {
+                InfoCard("اضغط «تثبيت الآن» ثم «تثبيت» في شاشة النظام. إن ظهرت رسالة السماح بالتثبيت من هذا المصدر، فعّلها ثم ارجع واضغط «تثبيت الآن» مرة أخرى.")
+                PrimaryButton("تثبيت الآن") { vm.installUpdate(ctx) }
+                SecondaryButton("إغلاق") { vm.closeUpdate() }
+            }
+
+            if (vm.updateError.isNotBlank()) {
+                Text(vm.updateError, style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error)
+                PrimaryButton("إعادة المحاولة") { vm.startUpdate(ctx) }
+                SecondaryButton("إغلاق") { vm.closeUpdate() }
+            }
+        }
+    }
 }

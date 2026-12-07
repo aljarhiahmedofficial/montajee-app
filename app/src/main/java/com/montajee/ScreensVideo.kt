@@ -28,13 +28,13 @@ import androidx.compose.runtime.mutableIntStateOf
 
 @Composable
 fun VideoInput(vm: AppVm) {
-    val pick = rememberPicker(arrayOf("video/*"), "Movies") { u, n -> vm.video = u; vm.videoName = n }
+    val pick = rememberPicker(arrayOf("video/*")) { u, n -> vm.video = u; vm.videoName = n }
     PickRow("الفيديو", vm.videoName, if (vm.video == null) "اختيار فيديو" else "تغيير الفيديو", pick)
 }
 
 @Composable
 fun AudioInput(vm: AppVm) {
-    val pick = rememberPicker(arrayOf("audio/*"), "Music") { u, n -> vm.audio = u; vm.audioName = n }
+    val pick = rememberPicker(arrayOf("audio/*")) { u, n -> vm.audio = u; vm.audioName = n }
     PickRow("الملف الصوتي", vm.audioName, if (vm.audio == null) "اختيار ملف صوتي" else "تغيير الملف الصوتي", pick)
 }
 
@@ -43,7 +43,7 @@ fun pct(v: Float) = "${(v * 100).toInt()}٪"
 @Composable
 fun MixScreen(vm: AppVm) {
     val ctx = LocalContext.current
-    val pickMusic = rememberPicker(arrayOf("audio/*"), "Music") { u, n -> vm.music = u; vm.musicName = n }
+    val pickMusic = rememberPicker(arrayOf("audio/*")) { u, n -> vm.music = u; vm.musicName = n }
     Page("إضافة خلفية صوتية", { vm.pop() }) {
         VideoInput(vm)
         PickRow("ملف الموسيقى", vm.musicName, if (vm.music == null) "اختيار ملف موسيقى" else "تغيير ملف الموسيقى", pickMusic)

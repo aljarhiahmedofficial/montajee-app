@@ -3,6 +3,7 @@ package com.montajee
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -83,9 +84,13 @@ class AppVm : ViewModel() {
     var updateInfo by mutableStateOf<UpdateInfo?>(null)
     var updateDownloading by mutableStateOf(false)
     var updateProgress by mutableIntStateOf(0)
+    var updateBytes by mutableLongStateOf(0L)
+    var updateTotal by mutableLongStateOf(0L)
+    var updateReady by mutableStateOf(false)
+    var updateError by mutableStateOf("")
     var updateChecking by mutableStateOf(false)
     var updateStatus by mutableStateOf("")
-    private var updateFile: java.io.File? = null
+    private var updateFile: File? = null
 
     fun checkUpdate(ctx: android.content.Context, force: Boolean) {
         if (updateChecking || updateDownloading) return
@@ -104,31 +109,56 @@ class AppVm : ViewModel() {
 
     fun startUpdate(ctx: android.content.Context) {
         val info = updateInfo ?: return
-        val existing = updateFile
-        if (existing != null && existing.exists()) {
-            if (Updater.canInstall(ctx)) {
-                Updater.install(ctx, existing)
-            } else {
-                updateStatus = "لإكمال التثبيت: فعّل السماح بتثبيت التطبيقات في الإعدادات التي ستُفتح الآن، ثم ارجع واضغط «تحديث الآن»."
-                Updater.openInstallSettings(ctx)
-            }
-            return
-        }
-        updateDownloading = true
+        // The download screen shows on the same tap, before any network work starts.
+        updateError = ""
         updateProgress = 0
-        updateStatus = ""
-        Updater.download(ctx, info, onProgress = { p -> updateProgress = p }, onDone = { file ->
-            updateDownloading = false
-            updateFile = file
-            if (file == null) {
-                updateStatus = "تعذر تنزيل التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
-            } else if (Updater.canInstall(ctx)) {
-                Updater.install(ctx, file)
-            } else {
-                updateStatus = "لإكمال التثبيت: فعّل السماح بتثبيت التطبيقات في الإعدادات التي ستُفتح الآن، ثم ارجع واضغط «تحديث الآن»."
-                Updater.openInstallSettings(ctx)
-            }
-        })
+        updateBytes = 0L
+        updateTotal = info.size
+        updateReady = false
+        updateDownloading = true
+        updateFile?.let { runCatching { it.delete() } }
+        updateFile = null
+        Updater.download(
+            ctx, info,
+            onProgress = { read, total ->
+                updateBytes = read
+                if (total > 0) updateTotal = total
+                val t = if (total > 0) total else info.size
+                updateProgress = if (t > 0) ((read * 100) / t).toInt().coerceIn(0, 100) else 0
+            },
+            onDone = { file, err ->
+                updateDownloading = false
+                updateFile = file
+                updateReady = file != null
+                if (file == null) {
+                    updateError = err ?: "تعذر تنزيل التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
+                } else {
+                    updateProgress = 100
+                    if (updateTotal > 0) updateBytes = updateTotal
+                    if (Updater.canInstall(ctx)) Updater.install(ctx, file)
+                }
+            },
+        )
+    }
+
+    fun installUpdate(ctx: android.content.Context) {
+        val f = updateFile ?: return
+        if (Updater.canInstall(ctx)) {
+            Updater.install(ctx, f)
+        } else {
+            Updater.openInstallSettings(ctx)
+        }
+    }
+
+    fun closeUpdate() {
+        if (updateDownloading) return
+        updateFile?.let { runCatching { it.delete() } }
+        updateFile = null
+        updateReady = false
+        updateError = ""
+        updateProgress = 0
+        updateBytes = 0L
+        updateInfo = null
     }
 
     fun laterUpdate(ctx: android.content.Context) {

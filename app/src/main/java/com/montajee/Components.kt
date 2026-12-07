@@ -83,9 +83,9 @@ fun rememberMultiPicker(mimes: Array<String>, onPicked: (List<Uri>) -> Unit): ()
     return { l.launch(mimes) }
 }
 
-/** Opens the system file picker on the folder that matches the media type, filtered to it. */
+/** Opens the device file manager at its own normal starting place, filtered to the types this feature accepts. */
 @Composable
-fun rememberPicker(mimes: Array<String>, initialFolder: String? = null, onPicked: (Uri, String) -> Unit): () -> Unit {
+fun rememberPicker(mimes: Array<String>, onPicked: (Uri, String) -> Unit): () -> Unit {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val l = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val uri = res.data?.data
@@ -100,16 +100,19 @@ fun rememberPicker(mimes: Array<String>, initialFolder: String? = null, onPicked
             type = mimes.first()
             putExtra(Intent.EXTRA_MIME_TYPES, mimes)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            if (initialFolder != null) {
-                // Land on the folder the user expects: Movies, Music or Pictures.
-                putExtra("android.provider.extra.INITIAL_URI",
-                    Uri.parse("content://com.android.externalstorage.documents/document/primary%3A" + Uri.encode(initialFolder)))
-            }
         }
         try {
             l.launch(i)
         } catch (e: Exception) {
-            try { l.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = mimes.first(); putExtra(Intent.EXTRA_MIME_TYPES, mimes) }) } catch (_: Exception) {}
+            try {
+                l.launch(
+                    Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = mimes.first()
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        putExtra(Intent.EXTRA_MIME_TYPES, mimes)
+                    }
+                )
+            } catch (_: Exception) {}
         }
     }
 }
