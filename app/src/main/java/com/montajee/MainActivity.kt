@@ -27,6 +27,9 @@ class MainActivity : ComponentActivity() {
             val onboarded = getSharedPreferences("montajee", Context.MODE_PRIVATE).getBoolean("onboarded", false)
             vm.push(if (onboarded) Screen.Home else Screen.Permissions)
         }
+        // Coming back from the system file picker after the process was reclaimed must not drop the
+        // user back to the home screen with the chosen file gone.
+        vm.restoreFrom(savedInstanceState)
         setContent {
             MontajeeTheme {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -34,6 +37,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        try { vm.saveTo(outState) } catch (_: Throwable) { }
     }
 }
 
@@ -82,6 +90,27 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
     }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
+    }
+    // After a crash the report is already saved on the device; offer it in one tap on next launch
+    // so the exact stack trace can come back from his phone instead of being guessed.
+    val showCrash = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { showCrash.value = CrashReporter.hasReport(ctx) }
+    if (showCrash.value) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showCrash.value = false },
+            title = { androidx.compose.material3.Text("حصل خطأ آخر مرة") },
+            text = { androidx.compose.material3.Text("تقدر تبعت تقرير الخطأ للمطوّر عشان يتصلح بسرعة.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showCrash.value = false; CrashReporter.share(ctx) }) {
+                    androidx.compose.material3.Text("إرسال التقرير")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showCrash.value = false }) {
+                    androidx.compose.material3.Text("لاحقًا")
+                }
+            },
+        )
     }
     Box(Modifier.fillMaxSize()) {
     when (top) {

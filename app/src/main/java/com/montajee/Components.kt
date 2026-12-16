@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -35,6 +36,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -77,24 +82,59 @@ fun spoken(ms: Long): String {
 fun rememberMultiPicker(mimes: Array<String>, onPicked: (List<Uri>) -> Unit): () -> Unit {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val l = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.forEach { try { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {} }
-        if (uris.isNotEmpty()) onPicked(uris)
+        try {
+            uris.forEach { try { ctx.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {} }
+            if (uris.isNotEmpty()) onPicked(uris)
+        } catch (t: Throwable) {
+            CrashReporter.log(ctx, "pickerMulti", t)
+        }
     }
     return { l.launch(mimes) }
 }
 
-/** Opens the device file manager at its own normal starting place, filtered to the types this feature accepts. */
+/** Saved files the app itself produced, of the kind this picker accepts. */
+private fun libraryFor(ctx: Context, mimes: Array<String>): List<ProjectEntry> {
+    val want = when {
+        mimes.any { it.startsWith("video") } -> "video"
+        mimes.any { it.startsWith("audio") } -> "audio"
+        else -> return emptyList()
+    }
+    return try { Projects.list(ctx).filter { it.kind == want && it.uri.isNotEmpty() } } catch (e: Exception) { emptyList() }
+}
+
+/**
+ * Asks where the file should come from (the app's own saved files or the phone's file manager),
+ * then opens the right picker filtered to the types this feature accepts. Every step is guarded so
+ * a refused or unreadable file can never take the whole app down.
+ */
 @Composable
 fun rememberPicker(mimes: Array<String>, onPicked: (Uri, String) -> Unit): () -> Unit {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val l = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val uri = res.data?.data
-        if (res.resultCode == android.app.Activity.RESULT_OK && uri != null) {
-            try { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+    var askSource by remember { mutableStateOf(false) }
+    var showLibrary by remember { mutableStateOf(false) }
+    var library by remember { mutableStateOf<List<ProjectEntry>>(emptyList()) }
+
+    fun deliver(uri: Uri) {
+        try {
             onPicked(uri, displayName(ctx, uri))
+        } catch (t: Throwable) {
+            CrashReporter.log(ctx, "pickerDeliver", t)
         }
     }
-    return {
+
+    val l = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        try {
+            val uri = res.data?.data
+            if (res.resultCode == android.app.Activity.RESULT_OK && uri != null) {
+                try { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+                deliver(uri)
+            }
+        } catch (t: Throwable) {
+            CrashReporter.log(ctx, "pickerResult", t)
+        }
+    }
+
+    fun openSystem() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = mimes.first()
@@ -113,6 +153,48 @@ fun rememberPicker(mimes: Array<String>, onPicked: (Uri, String) -> Unit): () ->
                     }
                 )
             } catch (_: Exception) {}
+        }
+    }
+
+    if (askSource) {
+        AlertDialog(
+            onDismissRequest = { askSource = false },
+            title = { Text("تختار الملف من فين؟") },
+            text = { Text("تقدر تختار من ملفات منتاجي اللي حفظتها، أو من مدير ملفات الموبايل.") },
+            confirmButton = {
+                TextButton(onClick = { askSource = false; showLibrary = true }) { Text("ملفات منتاجي المحفوظة") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askSource = false; openSystem() }) { Text("مدير ملفات الموبايل") }
+            },
+        )
+    }
+    if (showLibrary) {
+        AlertDialog(
+            onDismissRequest = { showLibrary = false },
+            title = { Text("ملفات منتاجي") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    if (library.isEmpty()) {
+                        Text("مفيش ملفات محفوظة من منتاجي من النوع ده.", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    library.forEach { e ->
+                        TextButton(onClick = { showLibrary = false; deliver(Uri.parse(e.uri)) }) {
+                            Text(e.displayPath.substringAfterLast('/'), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showLibrary = false }) { Text("إغلاق") } },
+        )
+    }
+    return {
+        val saved = libraryFor(ctx, mimes)
+        if (saved.isEmpty()) {
+            openSystem()
+        } else {
+            library = saved
+            askSource = true
         }
     }
 }

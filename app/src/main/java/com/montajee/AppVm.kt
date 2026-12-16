@@ -1,6 +1,7 @@
 package com.montajee
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -172,6 +173,74 @@ class AppVm : ViewModel() {
     fun laterUpdate(ctx: android.content.Context) {
         updateInfo?.let { Updater.skip(ctx, it.version) }
         updateInfo = null
+    }
+
+    /**
+     * Keeps the open screen and the chosen files across process death. While the system file
+     * picker is in front, a low-memory device can reclaim the app; without this the user came back
+     * to the home screen with everything lost.
+     */
+    fun saveTo(b: Bundle) {
+        b.putStringArrayList("stack", ArrayList(stack.map { screenName(it) }))
+        b.putString("video", video?.toString()); b.putString("videoName", videoName)
+        b.putString("audio", audio?.toString()); b.putString("audioName", audioName)
+        b.putString("music", music?.toString()); b.putString("musicName", musicName)
+        b.putString("image", image?.toString()); b.putString("imageName", imageName)
+        b.putString("resultPath", resultPath); b.putString("resultNote", resultNote)
+        b.putString("resultKind", resultKind.name)
+        b.putStringArrayList("mergeClips", ArrayList(mergeClips.map { it.toString() }))
+        b.putStringArrayList("images", ArrayList(images.map { it.toString() }))
+    }
+
+    /** Restores a saved session, but only in a fresh process (never over live state). */
+    fun restoreFrom(b: Bundle?) {
+        if (b == null || stack.size > 1) return
+        val names = b.getStringArrayList("stack") ?: return
+        val screens = names.mapNotNull { screenByName(it) }
+        if (screens.isNotEmpty()) { stack.clear(); stack.addAll(screens) }
+        video = b.getString("video")?.let { Uri.parse(it) }; videoName = b.getString("videoName")
+        audio = b.getString("audio")?.let { Uri.parse(it) }; audioName = b.getString("audioName")
+        music = b.getString("music")?.let { Uri.parse(it) }; musicName = b.getString("musicName")
+        image = b.getString("image")?.let { Uri.parse(it) }; imageName = b.getString("imageName")
+        resultPath = b.getString("resultPath"); resultNote = b.getString("resultNote") ?: ""
+        resultKind = runCatching { Kind.valueOf(b.getString("resultKind") ?: "VIDEO") }.getOrDefault(Kind.VIDEO)
+        mergeClips = b.getStringArrayList("mergeClips")?.map { Uri.parse(it) } ?: emptyList()
+        images = b.getStringArrayList("images")?.map { Uri.parse(it) } ?: emptyList()
+    }
+
+    fun screenName(s: Screen): String = when (s) {
+        Screen.Permissions -> "Permissions"; Screen.Welcome -> "Welcome"; Screen.Home -> "Home"
+        Screen.VideoSection -> "VideoSection"; Screen.AudioSection -> "AudioSection"
+        Screen.MixSetup -> "MixSetup"; Screen.MergeVideos -> "MergeVideos"
+        Screen.TrimMenu -> "TrimMenu"; Screen.TrimRegions -> "TrimRegions"; Screen.TrimNormal -> "TrimNormal"
+        Screen.SilenceSetup -> "SilenceSetup"; Screen.VideoDenoiseSetup -> "VideoDenoiseSetup"
+        Screen.ExtractAudio -> "ExtractAudio"; Screen.ExportSetup -> "ExportSetup"
+        Screen.FxSetup -> "FxSetup"; Screen.AudioTrim -> "AudioTrim"; Screen.Recorder -> "Recorder"
+        Screen.AudioDenoiseSetup -> "AudioDenoiseSetup"; Screen.ConvertAudio -> "ConvertAudio"
+        Screen.EchoRange -> "EchoRange"; Screen.ImageToVideoSetup -> "ImageToVideoSetup"
+        Screen.Progress -> "Progress"; Screen.VideoPreview -> "VideoPreview"; Screen.AudioPreview -> "AudioPreview"
+        Screen.Settings -> "Settings"; Screen.About -> "About"; Screen.Projects -> "Projects"
+        Screen.SpeedChange -> "SpeedChange"; Screen.ImagesToVideo -> "ImagesToVideo"
+        Screen.BannedWords -> "BannedWords"; Screen.Captions -> "Captions"
+        Screen.EnhanceVideo -> "EnhanceVideo"; Screen.EnhanceAudio -> "EnhanceAudio"
+    }
+
+    fun screenByName(n: String): Screen? = when (n) {
+        "Permissions" -> Screen.Permissions; "Welcome" -> Screen.Welcome; "Home" -> Screen.Home
+        "VideoSection" -> Screen.VideoSection; "AudioSection" -> Screen.AudioSection
+        "MixSetup" -> Screen.MixSetup; "MergeVideos" -> Screen.MergeVideos
+        "TrimMenu" -> Screen.TrimMenu; "TrimRegions" -> Screen.TrimRegions; "TrimNormal" -> Screen.TrimNormal
+        "SilenceSetup" -> Screen.SilenceSetup; "VideoDenoiseSetup" -> Screen.VideoDenoiseSetup
+        "ExtractAudio" -> Screen.ExtractAudio; "ExportSetup" -> Screen.ExportSetup
+        "FxSetup" -> Screen.FxSetup; "AudioTrim" -> Screen.AudioTrim; "Recorder" -> Screen.Recorder
+        "AudioDenoiseSetup" -> Screen.AudioDenoiseSetup; "ConvertAudio" -> Screen.ConvertAudio
+        "EchoRange" -> Screen.EchoRange; "ImageToVideoSetup" -> Screen.ImageToVideoSetup
+        "Progress" -> Screen.Progress; "VideoPreview" -> Screen.VideoPreview; "AudioPreview" -> Screen.AudioPreview
+        "Settings" -> Screen.Settings; "About" -> Screen.About; "Projects" -> Screen.Projects
+        "SpeedChange" -> Screen.SpeedChange; "ImagesToVideo" -> Screen.ImagesToVideo
+        "BannedWords" -> Screen.BannedWords; "Captions" -> Screen.Captions
+        "EnhanceVideo" -> Screen.EnhanceVideo; "EnhanceAudio" -> Screen.EnhanceAudio
+        else -> null
     }
 
     fun startOver() {
