@@ -100,6 +100,7 @@ class JobService : Service() {
     @Volatile private var noFgs = false
     private var outFile: File? = null
     private var polling = false
+    private var lastProgress = -1
     @Volatile private var cancelled = false
     private var label = ""
     private var toolName = ""
@@ -716,24 +717,31 @@ class JobService : Service() {
 
     private fun startPolling(t: Transformer) {
         polling = true
+        lastProgress = -1
         val holder = ProgressHolder()
+        // Progress is read on the same worker thread that drives the Transformer, and the screen is
+        // only told when the number actually changes, so nothing here touches the UI thread.
+        val w = ensureWorker()
         val r = object : Runnable {
             override fun run() {
                 if (!polling) return
                 try {
                     if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
                         val p = holder.progress.coerceIn(0, 100)
-                        Bus.job.value = JobUi.Running(label, p)
-                        notify(buildNotification(label, p, false))
+                        if (p != lastProgress) {
+                            lastProgress = p
+                            Bus.job.value = JobUi.Running(label, p)
+                            notify(buildNotification(label, p, false))
+                        }
                     }
                 } catch (e: Throwable) {
                     // A refused progress query must never take the app down mid-export.
                     CrashReporter.log(this@JobService, "progressPoll", e)
                 }
-                try { handler.postDelayed(this, 500) } catch (_: Throwable) { }
+                try { w.postDelayed(this, 500) } catch (_: Throwable) { }
             }
         }
-        handler.post(r)
+        w.post(r)
     }
 
     private fun cancelJob() {

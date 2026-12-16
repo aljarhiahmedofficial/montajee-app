@@ -2,12 +2,14 @@ package com.montajee
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,8 +39,13 @@ object CrashReporter {
 
     fun clear(ctx: Context) { try { file(ctx).delete() } catch (_: Exception) { } }
 
+    /** Never blocks the caller: the write happens on its own thread. */
     fun log(ctx: Context, where: String, t: Throwable) {
-        try { write(ctx.applicationContext, where, Thread.currentThread().name, t) } catch (_: Throwable) { }
+        val app = ctx.applicationContext
+        val thread = Thread.currentThread().name
+        try {
+            Thread { try { write(app, where, thread, t) } catch (_: Throwable) { } }.start()
+        } catch (_: Throwable) { }
     }
 
     private fun write(ctx: Context, where: String, thread: String, t: Throwable) {
@@ -74,19 +81,48 @@ object CrashReporter {
         }
     }
 
-    fun share(ctx: Context) {
+    /** The newest report as text, ready to be typed into a chat. */
+    fun reportText(ctx: Context, maxChars: Int = 3000): String {
         val f = file(ctx)
-        if (!f.exists()) return
+        val raw = try { if (f.exists()) f.readText() else "" } catch (e: Exception) { "" }
+        val head = "تقرير خطأ من منتاجي ${Updater.installedVersion(ctx)} — ${Build.MANUFACTURER} ${Build.MODEL} — أندرويد ${Build.VERSION.RELEASE}\n"
+        val text = head + raw.trim()
+        return if (text.length > maxChars) text.take(maxChars) + "\n… (باقي التقرير في الملف)" else text
+    }
+
+    /**
+     * Opens WhatsApp on the developer's number with the whole report already typed in the message
+     * box; the user presses send. Falls back to WhatsApp itself, then to the normal share sheet.
+     */
+    fun share(ctx: Context) {
+        val msg = reportText(ctx)
         try {
-            val uri = FileProvider.getUriForFile(ctx, "com.montajee.fileprovider", f)
+            val url = "https://wa.me/201007923815?text=" + URLEncoder.encode(msg, "UTF-8")
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (_: Exception) { }
+        try {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "تقرير خطأ من منتاجي")
-                putExtra(Intent.EXTRA_TEXT, "تقرير خطأ من تطبيق منتاجي (${Build.MANUFACTURER} ${Build.MODEL}).")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                setPackage("com.whatsapp")
+                putExtra(Intent.EXTRA_TEXT, msg)
             }
-            ctx.startActivity(Intent.createChooser(send, "إرسال تقرير الخطأ"))
+            ctx.startActivity(Intent.createChooser(send, "إرسال تقرير الخطأ").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (_: Exception) { }
+        try {
+            val f = file(ctx)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                if (f.exists()) {
+                    val uri = FileProvider.getUriForFile(ctx, "com.montajee.fileprovider", f)
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                putExtra(Intent.EXTRA_SUBJECT, "تقرير خطأ من منتاجي")
+                putExtra(Intent.EXTRA_TEXT, msg)
+            }
+            ctx.startActivity(Intent.createChooser(send, "إرسال تقرير الخطأ").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) { }
     }
 
