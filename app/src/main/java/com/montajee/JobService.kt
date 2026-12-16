@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore
@@ -92,6 +93,9 @@ fun readDurationMs(ctx: Context, uri: Uri): Long {
 class JobService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
+    /** Runs every job away from the UI thread; it has its own Looper, which Media3 requires. */
+    private var workerThread: HandlerThread? = null
+    private var worker: Handler? = null
     private var transformer: Transformer? = null
     @Volatile private var noFgs = false
     private var outFile: File? = null
@@ -110,7 +114,7 @@ class JobService : Service() {
                 val job = Bus.pending
                 if (job == null) { stopSelf(); return START_NOT_STICKY }
                 Bus.pending = null
-                run(job)
+                beginJob(job)
             }
             ACTION_CANCEL -> cancelJob()
             else -> stopSelf()
@@ -162,7 +166,8 @@ class JobService : Service() {
         is Job.Enhance -> "تحسين الصوت" to "${(job.params.strength * 100).toInt()}٪"
     }
 
-    private fun run(job: Job) {
+    /** Main-thread part of a job: labels, the progress state and the foreground notification. */
+    private fun beginJob(job: Job) {
         cancelled = false
         label = labelOf(job)
         val (tn, st) = describe(job)
@@ -176,6 +181,7 @@ class JobService : Service() {
             // it kill the app after five seconds, so hand the job to a plain service start instead.
             skipFgs = true
             Bus.pending = job
+            jobActive = false
             try { startService(Intent(this, JobService::class.java).setAction(ACTION_RUN)) } catch (e: Throwable) {
                 CrashReporter.log(this, "fgsRestart", e)
             }
@@ -184,6 +190,25 @@ class JobService : Service() {
         }
         noFgs = !fgOk
         if (noFgs) Bus.fgsOk.value = false
+        // Opening the media, reading its metadata and driving the encoder all happen on a worker
+        // thread with its own Looper. Doing that on the UI thread is what used to freeze the screen
+        // right after the export details were entered and save was pressed.
+        ensureWorker().post { execute(job) }
+    }
+
+    /** A Looper thread for the job work; Media3 builds its Transformer on the calling thread. */
+    private fun ensureWorker(): Handler {
+        val w = worker
+        val t = workerThread
+        if (w != null && t != null && t.isAlive) return w
+        val nt = HandlerThread("montajee-job").apply { start() }
+        val nh = Handler(nt.looper)
+        workerThread = nt
+        worker = nh
+        return nh
+    }
+
+    private fun execute(job: Job) {
         try {
             when (job) {
                 is Job.Mix -> runMix(job)
@@ -699,6 +724,7 @@ class JobService : Service() {
 
     private fun cancelJob() {
         cancelled = true
+        jobActive = false
         polling = false
         try { transformer?.cancel() } catch (_: Exception) {}
         outFile?.delete()
@@ -708,11 +734,13 @@ class JobService : Service() {
     }
 
     private fun fail(msg: String) {
+        jobActive = false
         Bus.job.value = JobUi.Failed(msg)
         finish("تعذّرت المعالجة", "افتح منتاجي للتفاصيل")
     }
 
     private fun finish(title: String, text: String) {
+        jobActive = false
         val n = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title).setContentText(text)
@@ -809,7 +837,14 @@ class JobService : Service() {
         try { getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n) } catch (_: Throwable) { }
     }
 
-    override fun onDestroy() { polling = false; super.onDestroy() }
+    override fun onDestroy() {
+        polling = false
+        jobActive = false
+        workerThread?.quitSafely()
+        workerThread = null
+        worker = null
+        super.onDestroy()
+    }
 
     companion object {
         const val CHANNEL = "montajee_progress"
@@ -821,8 +856,12 @@ class JobService : Service() {
         /** True once the device refused the foreground service, so the next run skips it. */
         @Volatile private var skipFgs = false
 
-        fun start(ctx: Context, job: Job) {
-            if (Bus.job.value is JobUi.Running) return
+        /** True while a job is running, so a second tap on save cannot start a second render. */
+        @Volatile private var jobActive = false
+
+        fun start(ctx: Context, job: Job): Boolean {
+            if (jobActive || Bus.job.value is JobUi.Running) return false
+            jobActive = true
             Bus.pending = job
             Bus.job.value = JobUi.Running("جارٍ التحضير", 0)
             val intent = Intent(ctx, JobService::class.java).setAction(ACTION_RUN)
@@ -839,9 +878,12 @@ class JobService : Service() {
                 } catch (e2: Throwable) {
                     CrashReporter.log(ctx, "startJob", e2)
                     Bus.pending = null
+                    jobActive = false
                     Bus.job.value = JobUi.Failed("تعذّر بدء المعالجة. افتح التطبيق وحاول مرة أخرى.")
+                    return false
                 }
             }
+            return true
         }
 
         fun cancel(ctx: Context) {

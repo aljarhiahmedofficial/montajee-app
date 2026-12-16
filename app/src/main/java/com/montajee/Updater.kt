@@ -2,7 +2,9 @@ package com.montajee
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -39,6 +41,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 
 data class UpdateInfo(val version: String, val notes: String, val apkUrl: String, val size: Long)
@@ -104,7 +107,7 @@ object Updater {
                                 }
                             }
                         }
-                        if (url.isNotBlank()) {
+                        if (url.isNotBlank() && url.startsWith("https://")) {
                             info = UpdateInfo(tag.removePrefix("v").removePrefix("V"), o.optString("body", ""), url, size)
                         }
                     }
@@ -141,7 +144,8 @@ object Updater {
                     var url = info.apkUrl
                     var conn: HttpURLConnection? = null
                     var hops = 0
-                    while (hops < 6) {
+                    var insecure = !url.startsWith("https://")
+                    while (!insecure && hops < 6) {
                         val c = URL(url).openConnection() as HttpURLConnection
                         c.connectTimeout = 15000
                         c.readTimeout = 20000
@@ -154,6 +158,7 @@ object Updater {
                             c.disconnect()
                             if (loc.isNullOrBlank()) break
                             url = if (loc.startsWith("http")) loc else URL(URL(url), loc).toString()
+                            if (!url.startsWith("https://")) insecure = true
                             hops++
                             continue
                         }
@@ -161,7 +166,9 @@ object Updater {
                         break
                     }
                     val c = conn
-                    if (c == null) {
+                    if (insecure) {
+                        err = "رابط التحديث ليس آمنًا (اتصال غير مشفّر)، لذلك أُلغي التنزيل."
+                    } else if (c == null) {
                         err = "تعذر الوصول إلى ملف التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
                     } else if (c.responseCode != 200) {
                         c.disconnect()
@@ -200,6 +207,10 @@ object Updater {
                             err = "تعذر تنزيل التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
                         } else if (info.size > 0 && got != info.size) {
                             err = "لم يكتمل تنزيل التحديث. حاول مرة أخرى."
+                        } else if (!isTrustedUpdate(ctx, f)) {
+                            // The file must be signed by the same certificate as the installed app,
+                            // otherwise a tampered download could be installed over the real app.
+                            err = "توقيع ملف التحديث لا يطابق توقيع التطبيق المثبت، لذلك أُلغي التثبيت حماية لك. جرّب التنزيل مرة أخرى."
                         } else {
                             out = f
                         }
@@ -213,6 +224,34 @@ object Updater {
             val e = err
             main.post { onDone(f, e) }
         }.start()
+    }
+
+    private fun signerBytes(pi: android.content.pm.PackageInfo?): ByteArray? {
+        if (pi == null) return null
+        @Suppress("DEPRECATION")
+        val legacy = pi.signatures
+        val arr = if (Build.VERSION.SDK_INT >= 28) pi.signingInfo?.apkContentsSigners ?: legacy else legacy
+        return arr?.firstOrNull()?.toByteArray()
+    }
+
+    /**
+     * True when [apk] is the same app, signed by the same certificate as the installed copy, so a
+     * tampered or foreign file can never be installed as an update.
+     */
+    fun isTrustedUpdate(ctx: Context, apk: File): Boolean {
+        return try {
+        val pm = ctx.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val archived = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
+        if (archived.packageName != ctx.packageName) return false
+        val mine = pm.getPackageInfo(ctx.packageName, flags)
+        val theirs = signerBytes(archived) ?: return false
+        val ours = signerBytes(mine) ?: return false
+        MessageDigest.getInstance("SHA-256").digest(theirs)
+            .contentEquals(MessageDigest.getInstance("SHA-256").digest(ours))
+        } catch (e: Exception) {
+            false
+        }
     }
 
     fun canInstall(ctx: Context): Boolean = try {

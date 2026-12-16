@@ -18,10 +18,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -56,7 +61,10 @@ private fun adopt(vm: AppVm, e: ProjectEntry) {
 @Composable
 fun ProjectsScreen(vm: AppVm) {
     val ctx = LocalContext.current
-    var items by remember { mutableStateOf(Projects.list(ctx)) }
+    var items by remember { mutableStateOf<List<ProjectEntry>>(emptyList()) }
+    // The list is read from disk off the UI thread, so opening the screen never stalls it.
+    LaunchedEffect(Unit) { items = withContext(Dispatchers.IO) { Projects.list(ctx) } }
+    val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<ProjectEntry?>(null) }
     Page("المشاريع", { vm.pop() }) {
         if (items.isEmpty()) InfoCard("لا توجد مشاريع بعد. كل ملف تحفظه من التطبيق سيظهر هنا.")
@@ -109,7 +117,7 @@ fun ProjectsScreen(vm: AppVm) {
             confirmButton = {
                 TextButton(onClick = {
                     Projects.remove(ctx, e, true)
-                    items = Projects.list(ctx)
+                    scope.launch { items = withContext(Dispatchers.IO) { Projects.list(ctx) } }
                     confirm = null
                 }) { Text("حذف السجل والملف") }
             },
@@ -117,7 +125,7 @@ fun ProjectsScreen(vm: AppVm) {
                 Column {
                     TextButton(onClick = {
                         Projects.remove(ctx, e, false)
-                        items = Projects.list(ctx)
+                        scope.launch { items = withContext(Dispatchers.IO) { Projects.list(ctx) } }
                         confirm = null
                     }) { Text("حذف السجل فقط") }
                     TextButton(onClick = { confirm = null }) { Text("إلغاء") }

@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun VideoInput(vm: AppVm) {
@@ -279,7 +281,11 @@ fun ExportScreen(vm: AppVm) {
     val ctx = LocalContext.current
     var title by remember { mutableStateOf("فيديو منتاجي") }
     var details by remember { mutableStateOf("") }
-    val info by produceState<VideoInfo?>(null, vm.video) { value = vm.video?.let { readVideoInfo(ctx, it) } }
+    // Reading the file's properties touches storage: keep it off the UI thread so the screen never
+    // freezes when it opens.
+    val info by produceState<VideoInfo?>(null, vm.video) {
+        value = vm.video?.let { withContext(Dispatchers.IO) { readVideoInfo(ctx, it) } }
+    }
     val resOpts = listOf(ResOpt("الدقة الأصلية", 0), ResOpt("480p", 480), ResOpt("720p (HD)", 720), ResOpt("1080p (Full HD)", 1080),
         ResOpt("1440p (2K)", 1440), ResOpt("2160p (4K)", 2160), ResOpt("4320p (8K)", 4320))
     val qOpts = listOf(QOpt("اقتصادية (حجم أصغر)", 0.05f), QOpt("متوازنة", 0.09f), QOpt("عالية", 0.14f), QOpt("أعلى جودة", 0.20f))
@@ -296,15 +302,41 @@ fun ExportScreen(vm: AppVm) {
         val s = o.shortSide.toFloat() / i.shortSide
         return ((i.width * s).toInt() / 2 * 2) to ((i.height * s).toInt() / 2 * 2)
     }
-    fun mimeFor(o: ResOpt, c: CodecOpt): String? {
-        val (w, h) = dims(o) ?: return null
-        val f = if (fps.fps > 0) fps.fps else (info?.fps ?: 30)
-        return when (c.mime) {
-            null -> if (o.shortSide >= 1440 && Caps.encoderSupports(Caps.HEVC, w, h, f)) Caps.HEVC
-                    else if (Caps.encoderSupports(Caps.AVC, w, h, f)) Caps.AVC
-                    else if (Caps.encoderSupports(Caps.HEVC, w, h, f)) Caps.HEVC else null
-            else -> if (Caps.encoderSupports(c.mime, w, h, f)) c.mime else null
+    // Which sizes and formats this device can encode is worked out once, in the background,
+    // whenever the video or the frame rate changes. Asking the codec list inside the layout, as it
+    // used to, froze the screen while the export details were being typed.
+    var support by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var supportReady by remember { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(false) }
+    LaunchedEffect(info, fps.fps) {
+        val i = info
+        supportReady = false
+        if (i == null) { support = emptyMap(); return@LaunchedEffect }
+        val f = if (fps.fps > 0) fps.fps else i.fps
+        support = withContext(Dispatchers.Default) {
+            val m = HashMap<String, Boolean>()
+            for (o in resOpts) {
+                val d = dims(o) ?: continue
+                for (mime in listOf(Caps.AVC, Caps.HEVC)) {
+                    m["$mime|${d.first}|${d.second}"] = Caps.encoderSupports(mime, d.first, d.second, f)
+                }
+            }
+            m
         }
+        supportReady = true
+    }
+    fun canEncode(mime: String, o: ResOpt): Boolean {
+        val d = dims(o) ?: return false
+        return support["$mime|${d.first}|${d.second}"] == true
+    }
+    fun mimeFor(o: ResOpt, c: CodecOpt): String? = when (c.mime) {
+        null -> when {
+            o.shortSide >= 1440 && canEncode(Caps.HEVC, o) -> Caps.HEVC
+            canEncode(Caps.AVC, o) -> Caps.AVC
+            canEncode(Caps.HEVC, o) -> Caps.HEVC
+            else -> null
+        }
+        else -> if (canEncode(c.mime, o)) c.mime else null
     }
     val chosenMime = mimeFor(res, codec)
     val srcFps = info?.fps ?: 30
@@ -318,16 +350,16 @@ fun ExportScreen(vm: AppVm) {
             val d = dims(o)
             val up = info != null && o.shortSide > info!!.shortSide
             o.label + (d?.let { " (${it.first}×${it.second})" } ?: "") + (if (up) " - تكبير" else "") +
-                (if (info != null && mimeFor(o, codecOpts[0]) == null) " - غير مدعومة على جهازك" else "")
-        }, enabledOf = { o -> info != null && mimeFor(o, codecOpts[0]) != null }) { res = it }
+                (if (supportReady && info != null && mimeFor(o, codecOpts[0]) == null) " - غير مدعومة على جهازك" else "")
+        }, enabledOf = { o -> info != null && (!supportReady || mimeFor(o, codecOpts[0]) != null) }) { res = it }
         if (info != null && res.shortSide > info!!.shortSide) InfoCard("تنبيه: التكبير إلى دقة أعلى من الفيديو الأصلي يزيد حجم الملف لكنه لا يضيف تفاصيل جديدة.")
         ChoiceGroup("الجودة", qOpts, q, { it.label }) { q = it }
         ChoiceGroup("معدل الإطارات", fpsOpts, fps, { o ->
             o.label + (if (o.fps > 0 && o.fps >= srcFps) " - أعلى من الأصلي" else "")
         }, enabledOf = { o -> o.fps == 0 || o.fps < srcFps }) { fps = it }
         ChoiceGroup("صيغة الضغط", codecOpts, codec, { o ->
-            o.label + (if (o.mime != null && mimeFor(res, o) == null) " - غير مدعومة بهذه الدقة" else "")
-        }, enabledOf = { o -> o.mime == null || mimeFor(res, o) != null }) { codec = it }
+            o.label + (if (supportReady && o.mime != null && mimeFor(res, o) == null) " - غير مدعومة بهذه الدقة" else "")
+        }, enabledOf = { o -> o.mime == null || !supportReady || mimeFor(res, o) != null }) { codec = it }
         val d = dims(res)
         if (d != null && info != null && chosenMime != null) {
             val f = if (fps.fps in 1 until srcFps) fps.fps else srcFps
@@ -336,7 +368,10 @@ fun ExportScreen(vm: AppVm) {
             InfoCard("الصيغة: ${if (chosenMime == Caps.HEVC) "H.265" else "H.264"}، الحجم التقريبي ${mb} ميغابايت.")
         }
         InfoCard("يُحفظ في Movies/Montajee.")
-        PrimaryButton("بدء التصدير", enabled = vm.video != null && info != null && chosenMime != null) {
+        if (info != null && !supportReady) InfoCard("جارٍ فحص دعم جهازك للدقات والصيغ…")
+        PrimaryButton("بدء التصدير", enabled = !starting && vm.video != null && info != null && supportReady && chosenMime != null) {
+            // The button locks on the first tap so a double press cannot start two exports.
+            starting = true
             startJob(vm, ctx, Job.Export(vm.video!!, title, details, res.shortSide, chosenMime!!, fps.fps, q.bpp), Screen.ExportSetup)
         }
     }

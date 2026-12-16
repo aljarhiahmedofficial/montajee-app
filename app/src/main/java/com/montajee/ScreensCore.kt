@@ -168,13 +168,16 @@ fun AudioSectionScreen(vm: AppVm) {
 
 fun startJob(vm: AppVm, ctx: Context, job: Job, retry: Screen) {
     vm.retry = retry
-    try {
+    val started = try {
         JobService.start(ctx, job)
     } catch (e: Throwable) {
         CrashReporter.log(ctx, "startJob", e)
         Bus.job.value = JobUi.Failed("تعذّر بدء المعالجة (${e.javaClass.simpleName}). أرسل تقرير الخطأ من الإعدادات.")
+        false
     }
-    vm.push(Screen.Progress)
+    // A second tap while a job is still starting is ignored on purpose; the running job's progress
+    // screen is shown instead of a second render being queued.
+    if (started || Bus.job.value is JobUi.Running) vm.push(Screen.Progress)
 }
 
 @Composable
