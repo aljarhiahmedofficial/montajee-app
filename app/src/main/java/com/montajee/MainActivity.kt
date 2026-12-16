@@ -78,6 +78,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Progress -> "المعالجة"
         Screen.VideoPreview -> "معاينة الفيديو"
         Screen.AudioPreview -> "معاينة الصوت"
+        Screen.AudioExport -> "حفظ الصوت"
         Screen.Settings -> "الإعدادات"
         Screen.About -> "حول التطبيق"
         Screen.Projects -> "المشاريع"
@@ -90,27 +91,6 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
     }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
-    }
-    // After a crash the report is already saved on the device; offer it in one tap on next launch
-    // so the exact stack trace can come back from his phone instead of being guessed.
-    val showCrash = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { showCrash.value = CrashReporter.hasReport(ctx) }
-    if (showCrash.value) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showCrash.value = false },
-            title = { androidx.compose.material3.Text("حصل خطأ آخر مرة") },
-            text = { androidx.compose.material3.Text("تقدر تبعت تقرير الخطأ للمطوّر عشان يتصلح بسرعة.") },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { showCrash.value = false; CrashReporter.share(ctx) }) {
-                    androidx.compose.material3.Text("إرسال التقرير")
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showCrash.value = false }) {
-                    androidx.compose.material3.Text("لاحقًا")
-                }
-            },
-        )
     }
     Box(Modifier.fillMaxSize()) {
     when (top) {
@@ -138,6 +118,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Progress -> ProgressScreen(vm, activity)
         Screen.VideoPreview -> VideoPreviewScreen(vm)
         Screen.AudioPreview -> AudioPreviewScreen(vm)
+        Screen.AudioExport -> AudioExportScreen(vm)
         Screen.Settings -> SettingsScreen(vm)
         Screen.About -> AboutScreen(vm)
         Screen.Projects -> ProjectsScreen(vm)

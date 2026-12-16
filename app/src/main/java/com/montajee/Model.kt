@@ -52,7 +52,7 @@ sealed interface Job {
     data class VideoDenoise(val video: Uri, val params: DenoiseParams) : Job
     data class AudioDenoise(val audio: Uri, val params: DenoiseParams) : Job
     data class ImageToVideo(val image: Uri, val audio: Uri, val width: Int, val height: Int) : Job
-    data class SaveAudio(val path: String, val displayName: String) : Job
+    data class SaveAudio(val path: String, val displayName: String, val params: ConvertParams? = null) : Job
     /** Join several clips in order into one file, normalised to the first clip's size. */
     data class Merge(val clips: List<Uri>) : Job
     data class ConvertAudio(val audio: Uri, val params: ConvertParams, val name: String) : Job

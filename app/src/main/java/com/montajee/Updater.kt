@@ -94,22 +94,30 @@ object Updater {
                     val body = c.inputStream.bufferedReader().use { it.readText() }
                     val o = JSONObject(body)
                     val tag = o.optString("tag_name", "")
-                    if (tag.isNotBlank() && isNewer(tag, installedVersion(ctx))) {
-                        val assets = o.optJSONArray("assets")
-                        var url = ""
-                        var size = 0L
-                        if (assets != null) {
-                            for (i in 0 until assets.length()) {
-                                val a = assets.getJSONObject(i)
-                                if (a.optString("name") == "montajee.apk") {
+                    val assets = o.optJSONArray("assets")
+                    var url = ""
+                    var size = 0L
+                    var buildUrl = ""
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val a = assets.getJSONObject(i)
+                            when (a.optString("name")) {
+                                "montajee.apk" -> {
                                     url = a.optString("browser_download_url")
                                     size = a.optLong("size")
                                 }
+                                "build.json" -> buildUrl = a.optString("browser_download_url")
                             }
                         }
-                        if (url.isNotBlank() && url.startsWith("https://")) {
-                            info = UpdateInfo(tag.removePrefix("v").removePrefix("V"), o.optString("body", ""), url, size)
-                        }
+                    }
+                    // The build number decides, not the name: the app can stay "1.0" while the
+                    // versionCode keeps climbing.
+                    val remoteCode = if (buildUrl.startsWith("https://")) fetchVersionCode(buildUrl) else 0L
+                    val newer = if (remoteCode > 0) remoteCode > installedCode(ctx)
+                                else tag.isNotBlank() && isNewer(tag, installedVersion(ctx))
+                    if (newer && url.isNotBlank() && url.startsWith("https://")) {
+                        val shown = if (remoteCode > 0) "1.0" else tag.removePrefix("v").removePrefix("V")
+                        info = UpdateInfo(shown, o.optString("body", ""), url, size)
                     }
                 }
                 c.disconnect()
@@ -207,6 +215,8 @@ object Updater {
                             err = "تعذر تنزيل التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
                         } else if (info.size > 0 && got != info.size) {
                             err = "لم يكتمل تنزيل التحديث. حاول مرة أخرى."
+                        } else if (updateVersionCode(ctx, f) in 1..installedCode(ctx)) {
+                            err = "الملف اللي نزل مش أحدث من النسخة المثبتة، فمش محتاج تحديث."
                         } else if (!isTrustedUpdate(ctx, f)) {
                             // The file must be signed by the same certificate as the installed app,
                             // otherwise a tampered download could be installed over the real app.
@@ -238,6 +248,35 @@ object Updater {
      * True when [apk] is the same app, signed by the same certificate as the installed copy, so a
      * tampered or foreign file can never be installed as an update.
      */
+    fun installedCode(ctx: Context): Long = try {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+    } catch (e: Exception) { 0L }
+
+    /** The build number written inside a downloaded APK, or 0 when it cannot be read. */
+    fun updateVersionCode(ctx: Context, apk: File): Long = try {
+        val pm = ctx.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val a = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return 0L
+        if (Build.VERSION.SDK_INT >= 28) a.longVersionCode else @Suppress("DEPRECATION") a.versionCode.toLong()
+    } catch (e: Exception) { 0L }
+
+    /** Reads the small build.json asset that carries the release's real versionCode. */
+    private fun fetchVersionCode(url: String): Long = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000
+        c.readTimeout = 8000
+        c.setRequestProperty("User-Agent", "montajee-android")
+        if (c.responseCode == 200) {
+            val t = c.inputStream.bufferedReader().use { it.readText() }
+            c.disconnect()
+            JSONObject(t).optLong("versionCode", 0L)
+        } else {
+            c.disconnect()
+            0L
+        }
+    } catch (e: Throwable) { 0L }
+
     fun isTrustedUpdate(ctx: Context, apk: File): Boolean {
         return try {
         val pm = ctx.packageManager

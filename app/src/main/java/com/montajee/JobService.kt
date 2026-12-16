@@ -676,11 +676,19 @@ class JobService : Service() {
         val src = File(j.path)
         thread {
             try {
-                val ext = src.extension.ifEmpty { "m4a" }
+                // The save screen's format and quality are applied here, before anything is written.
+                var toSave = src
+                val p = j.params
+                if (p != null) {
+                    val out = newOut(p.format)
+                    AudioConvert.convert(this, Uri.fromFile(src), out, p, { cancelled }) { }
+                    toSave = out
+                }
+                val ext = toSave.extension.ifEmpty { "m4a" }
                 val mime = when (ext) { "wav" -> "audio/x-wav"; "m4a", "mp4" -> "audio/mp4"; else -> "audio/mpeg" }
                 val name = j.displayName.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().ifEmpty { "Montajee" } +
                     "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + "." + ext
-                val (disp, uri) = saveToStore(src, Kind.AUDIO, name, mime, null, null)
+                val (disp, uri) = saveToStore(toSave, Kind.AUDIO, name, mime, j.displayName, null)
                 Projects.add(this, uri?.toString() ?: "", disp, Kind.AUDIO, toolName, settingsText)
                 handler.post { Bus.job.value = JobUi.Saved(disp, Kind.AUDIO, uri?.toString() ?: ""); finish("تم حفظ الصوت", "المجلد: Music/Montajee") }
             } catch (e: Exception) {

@@ -28,6 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -272,9 +275,7 @@ fun AudioPreviewScreen(vm: AppVm) {
     Page("معاينة الصوت", { vm.pop() }) {
         if (ps != null) PlayerControls(ps, fine = false)
         if (vm.resultNote.isNotEmpty()) InfoCard(vm.resultNote)
-        PrimaryButton("حفظ في المعرض (مجلد Music/Montajee)") {
-            if (path != null) startJob(vm, ctx, Job.SaveAudio(path, "Montajee"), vm.retry ?: Screen.AudioSection)
-        }
+        PrimaryButton("حفظ في المعرض (مجلد Music/Montajee)") { vm.push(Screen.AudioExport) }
         if (path != null && path.endsWith(".wav")) {
             SecondaryButton("تحويل إلى M4A بحجم أصغر") {
                 startJob(vm, ctx, Job.AudioCut(File(path).toUri(), null), Screen.AudioSection)
@@ -285,6 +286,37 @@ fun AudioPreviewScreen(vm: AppVm) {
         SecondaryButton("إعادة الإنشاء") { vm.retry?.let { vm.goTo(Screen.Home, if (it in videoScreens) Screen.VideoSection else Screen.AudioSection, it) } ?: vm.pop() }
         SecondaryButton("بدء عملية أخرى") { vm.startOver(); vm.goTo(Screen.Home, Screen.AudioSection) }
         SecondaryButton("إلغاء والعودة إلى الرئيسية") { vm.goHome() }
+    }
+}
+
+
+/** The save details screen every audio save goes through before anything is written to the gallery. */
+@Composable
+fun AudioExportScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    val path = vm.resultPath
+    var title by remember { mutableStateOf("منتاجي") }
+    val formats = listOf("m4a", "mp3", "wav")
+    var format by remember { mutableStateOf("m4a") }
+    val bitrates = listOf(96, 128, 192, 256, 320)
+    var bitrate by remember { mutableStateOf(192) }
+    Page("حفظ الصوت في المعرض", { vm.pop() }) {
+        if (path == null) {
+            InfoCard("مفيش ملف جاهز للحفظ. ارجع لمعاينة الصوت الأول.")
+        } else {
+            androidx.compose.material3.OutlinedTextField(
+                title, { title = it }, label = { Text("اسم الملف") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+            )
+            ChoiceGroup("الصيغة", formats, format, { it.uppercase() }) { format = it }
+            if (format != "wav") ChoiceGroup("الجودة", bitrates, bitrate, { "$it كيلوبت/ثانية" }) { bitrate = it }
+            InfoCard("يُحفظ في Music/Montajee.")
+            PrimaryButton("حفظ نهائي") {
+                val same = path.endsWith("." + format)
+                val params = if (same) null else ConvertParams(format, if (format == "wav") 1411 else bitrate, 44100, false)
+                startJob(vm, ctx, Job.SaveAudio(path, title.trim().ifEmpty { "منتاجي" }, params), Screen.AudioExport)
+            }
+        }
     }
 }
 

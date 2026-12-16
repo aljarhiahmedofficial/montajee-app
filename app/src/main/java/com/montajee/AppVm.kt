@@ -36,6 +36,7 @@ sealed interface Screen {
     data object Progress : Screen
     data object VideoPreview : Screen
     data object AudioPreview : Screen
+    data object AudioExport : Screen
     data object Settings : Screen
     data object About : Screen
     data object Projects : Screen
@@ -224,6 +225,7 @@ class AppVm : ViewModel() {
         Screen.AudioDenoiseSetup -> "AudioDenoiseSetup"; Screen.ConvertAudio -> "ConvertAudio"
         Screen.EchoRange -> "EchoRange"; Screen.ImageToVideoSetup -> "ImageToVideoSetup"
         Screen.Progress -> "Progress"; Screen.VideoPreview -> "VideoPreview"; Screen.AudioPreview -> "AudioPreview"
+        Screen.AudioExport -> "AudioExport"
         Screen.Settings -> "Settings"; Screen.About -> "About"; Screen.Projects -> "Projects"
         Screen.SpeedChange -> "SpeedChange"; Screen.ImagesToVideo -> "ImagesToVideo"
         Screen.BannedWords -> "BannedWords"; Screen.Captions -> "Captions"
@@ -241,6 +243,7 @@ class AppVm : ViewModel() {
         "AudioDenoiseSetup" -> Screen.AudioDenoiseSetup; "ConvertAudio" -> Screen.ConvertAudio
         "EchoRange" -> Screen.EchoRange; "ImageToVideoSetup" -> Screen.ImageToVideoSetup
         "Progress" -> Screen.Progress; "VideoPreview" -> Screen.VideoPreview; "AudioPreview" -> Screen.AudioPreview
+        "AudioExport" -> Screen.AudioExport
         "Settings" -> Screen.Settings; "About" -> Screen.About; "Projects" -> Screen.Projects
         "SpeedChange" -> Screen.SpeedChange; "ImagesToVideo" -> Screen.ImagesToVideo
         "BannedWords" -> Screen.BannedWords; "Captions" -> Screen.Captions
