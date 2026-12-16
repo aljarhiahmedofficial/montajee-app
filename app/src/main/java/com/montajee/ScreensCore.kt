@@ -184,13 +184,19 @@ fun startJob(vm: AppVm, ctx: Context, job: Job, retry: Screen) {
 fun ProgressScreen(vm: AppVm, activity: ComponentActivity) {
     val st by Bus.job.collectAsState()
     LaunchedEffect(st) {
-        when (val s = st) {
-            is JobUi.Done -> {
-                vm.resultPath = s.path; vm.resultKind = s.kind; vm.resultNote = s.note
-                vm.replaceTop(if (s.kind == Kind.VIDEO) Screen.VideoPreview else Screen.AudioPreview)
+        // Moving on from the progress screen must never throw: an exception in this effect would
+        // close the app right where the user is watching his export.
+        try {
+            when (val s = st) {
+                is JobUi.Done -> {
+                    vm.resultPath = s.path; vm.resultKind = s.kind; vm.resultNote = s.note
+                    vm.replaceTop(if (s.kind == Kind.VIDEO) Screen.VideoPreview else Screen.AudioPreview)
+                }
+                JobUi.Idle -> vm.pop()
+                else -> {}
             }
-            JobUi.Idle -> vm.pop()
-            else -> {}
+        } catch (t: Throwable) {
+            CrashReporter.log(activity, "progressNav", t)
         }
     }
     val ctx = LocalContext.current

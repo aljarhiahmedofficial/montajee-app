@@ -196,7 +196,12 @@ class AppVm : ViewModel() {
     fun restoreFrom(b: Bundle?) {
         if (b == null || stack.size > 1) return
         val names = b.getStringArrayList("stack") ?: return
-        val screens = names.mapNotNull { screenByName(it) }
+        var screens = names.mapNotNull { screenByName(it) }
+        // Never restore into the progress screen: with no job running it would sit on "preparing"
+        // forever, and after a crash it would put the app straight back where it died.
+        if (screens.lastOrNull() == Screen.Progress && Bus.job.value !is JobUi.Running) {
+            screens = screens.dropLast(1).ifEmpty { listOf(Screen.Home) }
+        }
         if (screens.isNotEmpty()) { stack.clear(); stack.addAll(screens) }
         video = b.getString("video")?.let { Uri.parse(it) }; videoName = b.getString("videoName")
         audio = b.getString("audio")?.let { Uri.parse(it) }; audioName = b.getString("audioName")

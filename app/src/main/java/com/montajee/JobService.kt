@@ -108,16 +108,25 @@ class JobService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureChannel()
-        when (intent?.action) {
-            ACTION_RUN -> {
-                val job = Bus.pending
-                if (job == null) { stopSelf(); return START_NOT_STICKY }
-                Bus.pending = null
-                beginJob(job)
+        // Nothing in here may escape: an exception on the main thread here would close the whole app
+        // the moment processing starts.
+        try {
+            ensureChannel()
+            when (intent?.action) {
+                ACTION_RUN -> {
+                    val job = Bus.pending
+                    if (job == null) { stopSelf(); return START_NOT_STICKY }
+                    Bus.pending = null
+                    beginJob(job)
+                }
+                ACTION_CANCEL -> cancelJob()
+                else -> stopSelf()
             }
-            ACTION_CANCEL -> cancelJob()
-            else -> stopSelf()
+        } catch (t: Throwable) {
+            CrashReporter.log(this, "onStartCommand", t)
+            try { Bus.job.value = JobUi.Failed("تعذّر بدء المعالجة. جرّب مرة أخرى.") } catch (_: Throwable) { }
+            jobActive = false
+            try { stopSelf() } catch (_: Throwable) { }
         }
         return START_NOT_STICKY
     }
@@ -711,12 +720,17 @@ class JobService : Service() {
         val r = object : Runnable {
             override fun run() {
                 if (!polling) return
-                if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    val p = holder.progress.coerceIn(0, 100)
-                    Bus.job.value = JobUi.Running(label, p)
-                    notify(buildNotification(label, p, false))
+                try {
+                    if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                        val p = holder.progress.coerceIn(0, 100)
+                        Bus.job.value = JobUi.Running(label, p)
+                        notify(buildNotification(label, p, false))
+                    }
+                } catch (e: Throwable) {
+                    // A refused progress query must never take the app down mid-export.
+                    CrashReporter.log(this@JobService, "progressPoll", e)
                 }
-                handler.postDelayed(this, 500)
+                try { handler.postDelayed(this, 500) } catch (_: Throwable) { }
             }
         }
         handler.post(r)
@@ -741,11 +755,11 @@ class JobService : Service() {
 
     private fun finish(title: String, text: String) {
         jobActive = false
-        val n = NotificationCompat.Builder(this, CHANNEL)
+        val n = try { NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title).setContentText(text)
-            .setAutoCancel(true).setContentIntent(openAppIntent()).build()
-        try { getSystemService(NotificationManager::class.java).notify(NOTIF_ID + 1, n) } catch (_: Throwable) { }
+            .setAutoCancel(true).setContentIntent(openAppIntent()).build() } catch (_: Throwable) { null }
+        if (n != null) try { getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID + 1, n) } catch (_: Throwable) { }
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Throwable) { }
         stopSelf()
     }
@@ -787,9 +801,13 @@ class JobService : Service() {
     // ---------- notification ----------
 
     private fun ensureChannel() {
-        val nm = getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "تقدم المعالجة", NotificationManager.IMPORTANCE_LOW))
+        try {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            if (nm.getNotificationChannel(CHANNEL) == null) {
+                nm.createNotificationChannel(NotificationChannel(CHANNEL, "تقدم المعالجة", NotificationManager.IMPORTANCE_LOW))
+            }
+        } catch (t: Throwable) {
+            CrashReporter.log(this, "ensureChannel", t)
         }
     }
 
