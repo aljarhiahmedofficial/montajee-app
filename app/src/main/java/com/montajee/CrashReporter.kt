@@ -126,14 +126,4 @@ object CrashReporter {
         } catch (_: Exception) { }
     }
 
-    /** The newest report, cut to its most useful part: what failed and where. */
-    fun summary(ctx: Context): String {
-        val f = file(ctx)
-        if (!f.exists()) return ""
-        return try {
-            val lines = f.readLines()
-            val start = lines.indexOfLast { it.startsWith("=====") }.coerceAtLeast(0)
-            lines.drop(start).take(16).joinToString("\n")
-        } catch (e: Exception) { "" }
-    }
 }

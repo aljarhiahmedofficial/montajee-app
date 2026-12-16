@@ -352,12 +352,6 @@ fun SettingsScreen(vm: AppVm) {
             Text(vm.updateStatus, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
-        if (CrashReporter.hasReport(ctx)) {
-            SectionCard("إرسال تقرير الخطأ", "مشاركة آخر تقرير خطأ مع المطوّر لمساعدتنا في الإصلاح") {
-                CrashReporter.share(ctx)
-            }
-            InfoCard(CrashReporter.summary(ctx))
-        }
         InfoCard("التطبيق يتحقق من التحديثات من هنا وعند الفتح. لن يزعجك أي تنبيه بعد اختيار «لاحقًا» لنفس الإصدار.")
         SectionCard("تواصل معنا") {
             val wa = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/201007923815"))
@@ -365,6 +359,13 @@ fun SettingsScreen(vm: AppVm) {
                 ctx.startActivity(wa)
             } catch (e: Exception) {
                 try { ctx.startActivity(android.content.Intent.createChooser(wa, "فتح الرابط")) } catch (_: Exception) {}
+            }
+        }
+        // One item only, and it never shows the report itself: it opens WhatsApp with the text
+        // already written in the message box. Nothing about the report is displayed in the app.
+        if (CrashReporter.hasReport(ctx)) {
+            SectionCard("إرسال تقرير الخطأ", "يفتح واتساب والرسالة جاهزة — مش بيتبعت لوحده") {
+                CrashReporter.share(ctx)
             }
         }
     }
