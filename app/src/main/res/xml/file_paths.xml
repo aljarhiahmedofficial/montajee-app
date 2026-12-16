@@ -4,7 +4,7 @@
      storage and the whole internal files folder are no longer exposed. -->
 <paths>
     <cache-path name="updates" path="updates/" />
-    <external-files-path name="reports" path="montajee-crash.txt" />
+    <files-path name="reports" path="montajee-crash.txt" />
     <external-path name="gallery_videos" path="Movies/Montajee/" />
     <external-path name="gallery_audio" path="Music/Montajee/" />
 </paths>

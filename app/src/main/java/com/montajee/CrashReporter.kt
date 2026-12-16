@@ -9,7 +9,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,10 +29,8 @@ object CrashReporter {
         }
     }
 
-    fun file(ctx: Context): File {
-        val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-        return File(dir, NAME)
-    }
+    /** The report lives in the app's own internal storage; it is never shown in the UI. */
+    fun file(ctx: Context): File = File(ctx.filesDir, NAME)
 
     fun hasReport(ctx: Context): Boolean = try { file(ctx).exists() && file(ctx).length() > 0 } catch (e: Exception) { false }
 
@@ -81,33 +78,59 @@ object CrashReporter {
         }
     }
 
-    /** The newest report as text, ready to be typed into a chat. */
-    fun reportText(ctx: Context, maxChars: Int = 3000): String {
+    /** Keeps only the newest report out of the accumulated log. */
+    private fun lastReport(raw: String): String {
+        val marker = "===== تقرير خطأ جديد ====="
+        val i = raw.lastIndexOf(marker)
+        return if (i >= 0) raw.substring(i + marker.length).trim() else raw.trim()
+    }
+
+    /** Drops paths and addresses that could carry someone's personal details. */
+    private fun scrub(text: String): String {
+        var out = text
+        out = out.replace(Regex("(?:/storage|/sdcard|/data|/mnt|/home|/Users)[^\\s\"'<>)]*"), "<مسار>")
+        out = out.replace(Regex("content://[^\\s\"'<>)]*"), "<ملف>")
+        out = out.replace(Regex("file://[^\\s\"'<>)]*"), "<ملف>")
+        out = out.replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"), "<بريد>")
+        return out
+    }
+
+    /** The newest report only, complete, as text ready to be sent in a chat. */
+    fun reportText(ctx: Context): String {
         val f = file(ctx)
         val raw = try { if (f.exists()) f.readText() else "" } catch (e: Exception) { "" }
-        val head = "تقرير خطأ من منتاجي ${Updater.installedVersion(ctx)} — ${Build.MANUFACTURER} ${Build.MODEL} — أندرويد ${Build.VERSION.RELEASE}\n"
-        val text = head + raw.trim()
-        return if (text.length > maxChars) text.take(maxChars) + "\n… (باقي التقرير في الملف)" else text
+        if (raw.isBlank()) return ""
+        val head = "تقرير خطأ من منتاجي ${Updater.installedVersion(ctx)} — ${Build.MANUFACTURER} ${Build.MODEL} — أندرويد ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n"
+        val text = head + scrub(lastReport(raw))
+        val limit = 60000
+        return if (text.length <= limit) text
+               else text.take(limit) + "\n… التقرير أطول من حد الرسالة، وباقيه محفوظ في ملف التقرير على الجهاز."
     }
 
     /**
-     * Opens WhatsApp on the developer's number with the whole report already typed in the message
-     * box; the user presses send. Falls back to WhatsApp itself, then to the normal share sheet.
+     * Sends the newest report to the developer on WhatsApp with the text already written in the
+     * message box; the user presses send. Nothing diagnostic ever goes into a URL, so the report
+     * cannot leave the app before the user acts. Falls back to WhatsApp without text, then to the
+     * normal share sheet with the file.
      */
     fun share(ctx: Context) {
         val msg = reportText(ctx)
-        try {
-            val url = "https://wa.me/201007923815?text=" + URLEncoder.encode(msg, "UTF-8")
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return
-        } catch (_: Exception) { }
+        if (msg.isBlank()) return
         try {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 setPackage("com.whatsapp")
                 putExtra(Intent.EXTRA_TEXT, msg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            ctx.startActivity(Intent.createChooser(send, "إرسال تقرير الخطأ").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // Straight into WhatsApp; if it is not installed this throws and the next route runs.
+            ctx.startActivity(send)
+            return
+        } catch (_: Exception) { }
+        try {
+            ctx.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/201007923815")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
             return
         } catch (_: Exception) { }
         try {
@@ -125,5 +148,4 @@ object CrashReporter {
             ctx.startActivity(Intent.createChooser(send, "إرسال تقرير الخطأ").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) { }
     }
-
 }
