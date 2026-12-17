@@ -156,6 +156,7 @@ class JobService : Service() {
         is Job.Enhance -> "جارٍ تحسين الصوت"
         is Job.StudioSave -> "جارٍ تجهيز التسجيل بالمؤثرات"
         is Job.StudioRender -> "جارٍ معالجة التسجيل بالمؤثرات"
+        is Job.AudioTool -> "جارٍ تنفيذ أداة الصوت"
     }
 
     private fun describe(job: Job): Pair<String, String> = when (job) {
@@ -179,6 +180,7 @@ class JobService : Service() {
         is Job.Enhance -> "تحسين الصوت" to "${(job.params.strength * 100).toInt()}٪"
         is Job.StudioSave -> "تسجيل الاستوديو" to job.fx.summary()
         is Job.StudioRender -> "تسجيل الاستوديو" to job.fx.summary()
+        is Job.AudioTool -> "تحرير الصوت" to toolLabel(job.params.kind)
     }
 
     /** Main-thread part of a job: labels, the progress state and the foreground notification. */
@@ -246,6 +248,7 @@ class JobService : Service() {
                 is Job.Enhance -> runEnhance(job)
                 is Job.StudioSave -> runStudioSave(job)
                 is Job.StudioRender -> runStudioRender(job)
+                is Job.AudioTool -> runAudioTool(job)
             }
         } catch (e: Throwable) {
             CrashReporter.log(this, "job:$label", e)
@@ -546,6 +549,60 @@ class JobService : Service() {
             } catch (e: Exception) {
                 CrashReporter.log(this, "studioRender", e)
                 handler.post { fail("تعذّر تجهيز التسجيل (${e.javaClass.simpleName}).") }
+            }
+        }
+    }
+
+    // ---------- audio editor tools ----------
+
+    private fun toolLabel(kind: String): String = when (kind) {
+        "delete" -> "حذف مقطع"; "trim" -> "قص"; "silence" -> "إدراج صمت"
+        "fadein" -> "ظهور تدريجي"; "fadeout" -> "اختفاء تدريجي"
+        "normalize" -> "تسوية المستوى"; "amplify" -> "تضخيم"
+        "compress" -> "كومبريسور"; "eq" -> "معادل ١٠ ترددات"
+        "pitch" -> "تغيير الطبقة"; "speed" -> "تغيير السرعة"; "tempo" -> "تغيير الإيقاع"
+        "echo" -> "إيكو"; "reverb" -> "ريفيرب"; "vocoder" -> "فوكودر"
+        "dererverb" -> "إزالة الريفيرب"; "clean" -> "منظف الصوت"
+        "mono" -> "تحويل لمونو"; "stereo" -> "تحويل لستيريو"
+        "muteL" -> "كتم اليسار"; "muteR" -> "كتم اليمين"
+        "append" -> "إلحاق ملف"; "mix" -> "دمج مع ملف"
+        else -> "تحرير الصوت"
+    }
+
+    /** يضمن ملف WAV للتحرير: لو الملف مش WAV بيتحوّل لنسخة WAV مؤقتة، والأصل مش بيتلمس. */
+    private fun ensureWav(uri: Uri): File {
+        val p = uri.path ?: ""
+        if (uri.scheme == "file" && p.endsWith(".wav", true)) {
+            val f = File(p)
+            if (f.exists()) return f
+        }
+        val out = newOut("wav")
+        AudioConvert.convert(this, uri, out, ConvertParams("wav", 1411, 44100, false), { cancelled }) { }
+        return out
+    }
+
+    private fun runAudioTool(j: Job.AudioTool) {
+        thread {
+            try {
+                val srcFile = ensureWav(Uri.parse(j.path))
+                val src = WavIo.read(srcFile)
+                if (src.frames == 0) { handler.post { fail("الملف فاضي أو مش مقروء. جرّب ملفًا آخر.") }; return@thread }
+                val other = j.params.extraPath?.let { p ->
+                    val f = File(p)
+                    if (f.exists()) WavIo.read(f) else null
+                }
+                val result = AudioTools.apply(src, j.params, other)
+                if (result.frames == 0) { handler.post { fail("النتيجة فاضية. عدّل التحديد وحاول تاني.") }; return@thread }
+                val out = newOut("wav")
+                WavIo.write(out, result)
+                val note = "${toolLabel(j.params.kind)}. المدة الجديدة: ${result.durationMs() / 1000} ثانية."
+                handler.post {
+                    Bus.job.value = JobUi.Done(out.absolutePath, Kind.AUDIO, note)
+                    finish("تم تعديل الصوت", "افتح منتاجي لمعاينة النتيجة")
+                }
+            } catch (e: Exception) {
+                CrashReporter.log(this, "audioTool", e)
+                handler.post { fail("تعذّر تنفيذ الأداة (${e.javaClass.simpleName}). جرّب ملفًا آخر.") }
             }
         }
     }

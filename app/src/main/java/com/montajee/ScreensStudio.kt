@@ -51,6 +51,7 @@ fun StudioScreen(vm: AppVm) {
     var dryPath by remember { mutableStateOf<String?>(null) }
     var dryDur by remember { mutableLongStateOf(0L) }
     var name by remember { mutableStateOf("تسجيل صوتي") }
+    var announce by remember { mutableStateOf("") }
     val haptic = LocalHapticFeedback.current
     fun change(block: () -> Unit) { block(); fx.touch(); vm.studioTick++ }
     fun startRec() {
@@ -87,6 +88,13 @@ fun StudioScreen(vm: AppVm) {
             InfoCard("المؤثرات الحالية: ${fx.summary()}. تأخير تقديري ${rec.latencyMs} مللي ثانية. استخدم سماعة سلكية لأقل تأخير.")
             SectionTitle("بدّل الإعداد أثناء التسجيل")
             ChoiceGroup("إعداد جاهز", StudioPresets.all, preset, { it.name }) { p -> preset = p; change { p.apply(fx) } }
+            PrimaryButton("تفعيل أداء القراء") {
+                preset = StudioPresets.all.first { it.name == "أداء القراء" }
+                change { StudioPresets.applyReciter(fx) }
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                announce = "اتفعّل أداء القراء على التسجيل الجاري."
+            }
+            if (announce.isNotEmpty()) InfoCard(announce)
             SectionTitle("تعديل المؤثرات أثناء التسجيل")
             InfoCard("أي شريط تغيّره هنا بيتطبق على صوتك في نفس اللحظة.")
             FxPanel(fx, tick) { change(it) }
@@ -121,6 +129,14 @@ fun StudioScreen(vm: AppVm) {
                 InfoCard("بعد المعاينة تقدر تصدّر بأي صيغة، أو تطبّق ميزة تانية على التسجيل، أو تحوّله فيديو بصورة.")
             } else {
                 SectionTitle("قبل التسجيل: اضبط المؤثرات")
+                PrimaryButton("تفعيل أداء القراء") {
+                    preset = StudioPresets.all.first { it.name == "أداء القراء" }
+                    change { StudioPresets.applyReciter(fx) }
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    Bus.studio.value = StudioUi.Idle
+                    announce = "اتفعّل أداء القراء: تنظيف ضوضاء وتوازن ترددات وكومبريسور لطيف وريفيرب خفيف جدًا، وكل الإعدادات التانية اتوقفت."
+                }
+                if (announce.isNotEmpty()) InfoCard(announce)
                 ChoiceGroup("إعداد جاهز", StudioPresets.all, preset, { "${it.name}، ${it.hint}" }) { p -> preset = p; change { p.apply(fx) } }
                 InfoCard("كل اللي تظبطه هنا بيتطبق على صوتك أثناء التسجيل نفسه، وبعدها تقدر تغيّره.")
                 FxPanel(fx, tick) { change(it) }
@@ -153,22 +169,26 @@ private fun LiveWave(peaks: FloatArray, desc: String) {
 @Composable
 fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     SectionTitle("المدخل والمونيتور")
+    InfoCard("المونيتور: تسمع صوتك بالمؤثرات في السماعة أثناء التسجيل. تضخيم الدخل يقوّي إشارة المايك قبل المعالجة.")
     SwitchRow("سماع صوتك بالمؤثرات أثناء التسجيل", fx.monitorOn) { v -> onChange { fx.monitorOn = v } }
     LabeledSlider("مستوى المونيتور", fx.monitorLevel, 0f..1f, 0.05f, ::pct) { v -> onChange { fx.monitorLevel = v } }
     LabeledSlider("تضخيم الدخل", fx.inputGainDb, -12f..24f, 1f, ::db) { v -> onChange { fx.inputGainDb = v } }
 
     SectionTitle("تنظيف الضوضاء")
+    InfoCard("يشيل الضوضاء الخلفية من الكلام نفسه مش وقت السكوت بس، ويخفض الترددات الواطية زي دوشة المروحة.")
     SwitchRow("تقليل الضوضاء", fx.denoiseOn) { v -> onChange { fx.denoiseOn = v } }
     if (fx.denoiseOn) LabeledSlider("قوة التنظيف", fx.denoiseStrength, 0f..1f, 0.05f, ::pct) { v -> onChange { fx.denoiseStrength = v } }
     SwitchRow("قطع الترددات الواطية", fx.hpfOn) { v -> onChange { fx.hpfOn = v } }
     if (fx.hpfOn) LabeledSlider("تردد القطع", fx.hpfHz, 40f..300f, 10f, { "${it.toInt()} هرتز" }) { v -> onChange { fx.hpfHz = v } }
 
     SectionTitle("معادل الترددات (١٠ أشرطة)")
+    InfoCard("كل شريط يرفع أو يخفض نطاق ترددات: الواطي للجهير، الوسط للكلام، العالي للوضوح والهوا.")
     for (i in 0 until 10) {
         LabeledSlider(eqLabels[i], fx.eq[i], -12f..12f, 1f, ::db) { v -> onChange { fx.eq[i] = v } }
     }
 
     SectionTitle("الكومبريسور")
+    InfoCard("يوحّد مستوى الصوت: يخفّض العالي ويرفع الواطي، فالكلام يبان ثابت من غير ما يعلّي فجأة.")
     SwitchRow("تفعيل الكومبريسور", fx.compOn) { v -> onChange { fx.compOn = v } }
     if (fx.compOn) {
         LabeledSlider("العتبة", fx.compThreshold, -60f..0f, 1f, ::db) { v -> onChange { fx.compThreshold = v } }
@@ -180,6 +200,7 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     }
 
     SectionTitle("تصحيح الطبقة (أوتوتيون)")
+    InfoCard("يقرّب صوتك من أقرب نوتة مزبوطة حسب المفتاح والمقام. القوة تحدد مقدار التصحيح، والسرعة تحدد قد إيه يلحق الطبقة.")
     SwitchRow("تفعيل تصحيح الطبقة", fx.tuneOn) { v -> onChange { fx.tuneOn = v } }
     if (fx.tuneOn) {
         ChoiceGroup("المفتاح", MusicKeys.keyNames.toList(), MusicKeys.keyNames[fx.tuneKey], { it }) { k ->
@@ -193,6 +214,7 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     }
 
     SectionTitle("هارموني وكورس")
+    InfoCard("يضيف نسخ من صوتك بطبقات قريبة، فتحس إن صوتك متعدد الطبقات زي الكورس.")
     SwitchRow("تفعيل الهارموني", fx.harmOn) { v -> onChange { fx.harmOn = v } }
     if (fx.harmOn) {
         LabeledSlider("عدد الطبقات", fx.harmVoices.toFloat(), 1f..3f, 1f, { "${it.toInt()}" }) { v -> onChange { fx.harmVoices = v.toInt() } }
@@ -202,11 +224,13 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     }
 
     SectionTitle("الطبقة ولون الصوت")
+    InfoCard("تغيير الطبقة يرفع أو يخفض الصوت بنص نوتة. لون الصوت يغيّر خشونة الصوت بدون تغيير الطبقة.")
     SwitchRow("تغيير الطبقة", fx.shiftOn) { v -> onChange { fx.shiftOn = v } }
     if (fx.shiftOn) LabeledSlider("الطبقة", fx.shiftSemitones, -12f..12f, 1f, { "${it.toInt()} نصف نوتة" }) { v -> onChange { fx.shiftSemitones = v } }
     LabeledSlider("لون الصوت (فورمانت)", fx.formant, -100f..100f, 5f, { "${it.toInt()}" }) { v -> onChange { fx.formant = v } }
 
     SectionTitle("فوكودر")
+    InfoCard("يحوّل صوتك لصوت إلكتروني معدني. النوتة تحدد طبقة النغمة، والحدّة تحدد لمعانه.")
     SwitchRow("تفعيل الفوكودر", fx.vocoderOn) { v -> onChange { fx.vocoderOn = v } }
     if (fx.vocoderOn) {
         LabeledSlider("نوتة الصوت", fx.vocoderNote, -12f..12f, 1f, { "${it.toInt()}" }) { v -> onChange { fx.vocoderNote = v } }
@@ -215,6 +239,7 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     }
 
     SectionTitle("الإيكو")
+    InfoCard("يكرر الصوت بعد فترة. الزمن بين التكرارات، والتكرار قد إيه التكرار يفضل، والشدة قد إيه تسمعه.")
     SwitchRow("تفعيل الإيكو", fx.echoOn) { v -> onChange { fx.echoOn = v } }
     if (fx.echoOn) {
         LabeledSlider("زمن الإيكو", fx.echoMs, 40f..1000f, 10f, { "${it.toInt()} ملّي ثانية" }) { v -> onChange { fx.echoMs = v } }
@@ -224,6 +249,7 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     }
 
     SectionTitle("الريفيرب")
+    InfoCard("يحاكي صدى المكان: حجم المكان، امتصاص الحدة، تأخير البداية، العرض، والشدة.")
     SwitchRow("تفعيل الريفيرب", fx.reverbOn) { v -> onChange { fx.reverbOn = v } }
     if (fx.reverbOn) {
         LabeledSlider("حجم المكان", fx.revRoom, 0f..1f, 0.05f, ::pct) { v -> onChange { fx.revRoom = v } }
@@ -234,6 +260,7 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     }
 
     SectionTitle("فيبريتو ودستورشن")
+    InfoCard("الفيبريتو رجفة خفيفة في الطبقة. الدستورشن يضيف خشونة وتشويش مقصود.")
     SwitchRow("فيبريتو", fx.vibratoOn) { v -> onChange { fx.vibratoOn = v } }
     if (fx.vibratoOn) {
         LabeledSlider("سرعة الفيبريتو", fx.vibRateHz, 0.5f..8f, 0.5f, { "%.1f هرتز".format(it) }) { v -> onChange { fx.vibRateHz = v } }
@@ -246,5 +273,47 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     }
 
     SectionTitle("الخرج")
+    InfoCard("مستوى الصوت النهائي بعد كل المؤثرات. خلّيه ما يعدّيش الصفر عشان ما يحصلش قص.")
     LabeledSlider("مستوى الخرج", fx.outputGainDb, -12f..12f, 1f, ::db) { v -> onChange { fx.outputGainDb = v } }
+}
+
+/** مركز مؤثرات الصوت: كل المؤثرات على أي ملف صوت، مش على التسجيلات بس. */
+@Composable
+fun FxHubScreen(vm: AppVm) {
+    Page("مؤثرات الصوت", { vm.pop() }) {
+        AudioInput(vm)
+        InfoCard("المؤثرات هنا بتشتغل على أي ملف صوت، وبتحفظ نسخة جديدة والملف الأصلي بيفضل زي ما هو.")
+        SectionTitle("مؤثرات الغناء والكلام (Voloco)")
+        InfoCard("أوتوتيون، هارموني، فوكودر، كومبريسور، معادل، إيكو، ريفيرب، فيبريتو، دستورشن، تغيير طبقة. تظبطها وتسمعها قبل الحفظ.")
+        PrimaryButton("افتح مؤثرات الغناء", enabled = vm.audio != null) { vm.push(Screen.FxAdvanced) }
+        SectionTitle("أدوات التحرير (Lexis Audio Editor)")
+        InfoCard("قص، حذف، إدراج صمت، فيد، تسوية، تضخيم، إزالة ضوضاء، إيكولايزر، كومبريسور، طبقة، إيقاع، سرعة، دمج، قنوات.")
+        PrimaryButton("افتح أدوات التحرير", enabled = vm.audio != null) { vm.push(Screen.AudioTools) }
+    }
+}
+
+/** سلسلة مؤثرات الغناء على ملف صوت كامل، بمعاينة حية وحفظ على نسخة. */
+@Composable
+fun FxAdvancedScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    val fx = vm.studioFx
+    val tick = vm.studioTick
+    fun change(block: () -> Unit) { block(); fx.touch(); vm.studioTick++ }
+    val ps = rememberPState(vm.audio, { arrayOf(LiveFxProcessor(fx, true)) })
+    Page("مؤثرات الغناء", { vm.pop() }) {
+        AudioInput(vm)
+        if (ps != null) {
+            PlayerControls(ps, fine = false)
+            InfoCard("غيّر أي شريط وستسمعه فورًا في المعاينة، وبعدين احفظ نسخة بالمؤثرات.")
+        }
+        PrimaryButton("مؤثر القراء") {
+            change { StudioPresets.applyReciter(fx) }
+        }
+        InfoCard("مؤثر القراء: سلسلة جاهزة لصوت التلاوة، بتوقف أي إعداد تاني وتخلي الصوت قريب وواضح مع ريفيرب خفيف جدًا.")
+        FxPanel(fx, tick) { change(it) }
+        PrimaryButton("حفظ نسخة بالمؤثرات", enabled = vm.audio != null) {
+            val p = ToolParams().also { it.kind = "fx"; it.fx = fx.copy() }
+            startJob(vm, ctx, Job.AudioTool(vm.audio!!.toString(), p), Screen.FxAdvanced)
+        }
+    }
 }

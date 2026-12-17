@@ -88,6 +88,8 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Captions -> "شرح الفيديو"
         Screen.EnhanceVideo -> "تحسين صوت الفيديو"
         Screen.EnhanceAudio -> "تحسين الصوت"
+        Screen.AudioTools -> "أدوات تحرير الصوت"
+        Screen.FxAdvanced -> "مؤثرات الغناء"
     }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
@@ -108,7 +110,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.VideoDenoiseSetup -> VideoDenoiseScreen(vm)
         Screen.ExtractAudio -> ExtractAudioScreen(vm)
         Screen.ExportSetup -> ExportScreen(vm)
-        Screen.FxSetup -> FxScreen(vm)
+        Screen.FxSetup -> FxHubScreen(vm)
         Screen.AudioTrim -> AudioTrimScreen(vm)
         Screen.Recorder -> StudioScreen(vm)
         Screen.AudioDenoiseSetup -> AudioDenoiseScreen(vm)
@@ -128,6 +130,8 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.Captions -> CaptionsScreen(vm)
         Screen.EnhanceVideo -> EnhanceScreen(vm, true)
         Screen.EnhanceAudio -> EnhanceScreen(vm, false)
+        Screen.AudioTools -> AudioToolsScreen(vm)
+        Screen.FxAdvanced -> FxAdvancedScreen(vm)
     }
         UpdateOverlay(vm, ctx)
     }

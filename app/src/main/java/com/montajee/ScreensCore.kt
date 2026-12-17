@@ -159,11 +159,12 @@ fun VideoSectionScreen(vm: AppVm) {
 fun AudioSectionScreen(vm: AppVm) {
     Page("منتج الصوت", { vm.pop() }) {
         if (vm.audio != null) InfoCard("الملف الصوتي الحالي: ${vm.audioName}")
-        SectionCard("إضافة صدى وترددات", "صدى ومعادل ترددات") { vm.push(Screen.FxSetup) }
+        SectionCard("مؤثرات الصوت", "أوتوتيون وإيكو وأدوات تحرير") { vm.push(Screen.FxSetup) }
         SectionCard("قص الصوت", "موجة مرئية وعلامات") { vm.push(Screen.AudioTrim) }
         SectionCard("الاستوديو", "تسجيل بمؤثرات حية") { vm.push(Screen.Recorder) }
         SectionCard("تحسين الصوت", "رفع الصوت وتنقيته") { vm.push(Screen.EnhanceAudio) }
         SectionCard("إزالة الضوضاء من الصوت", "تنظيف الصوت") { vm.push(Screen.AudioDenoiseSetup) }
+        SectionCard("أدوات تحرير الصوت", "قص، فيد، تسوية، طبقة، دمج وأكثر") { vm.push(Screen.AudioTools) }
         SectionCard("تحويل صيغة الصوت", "MP3، WAV، M4A") { vm.push(Screen.ConvertAudio) }
         SectionCard("تحويل الصوت إلى فيديو", "صورة ثابتة مع صوت") { vm.push(Screen.ImageToVideoSetup) }
     }
@@ -281,6 +282,7 @@ fun AudioPreviewScreen(vm: AppVm) {
                 startJob(vm, ctx, Job.AudioCut(File(path).toUri(), null), Screen.AudioSection)
             }
         }
+        SecondaryButton("أدوات تحرير الصوت على النتيجة") { vm.adoptResultAsAudio(); vm.push(Screen.AudioTools) }
         SecondaryButton("تحويل هذا الصوت إلى فيديو بصورة") { vm.adoptResultAsAudio(); vm.push(Screen.ImageToVideoSetup) }
         SecondaryButton("تطبيق ميزة أخرى على النتيجة") { vm.adoptResultAsAudio(); vm.goTo(Screen.Home, Screen.AudioSection) }
         SecondaryButton("إعادة الإنشاء") { vm.retry?.let { vm.goTo(Screen.Home, if (it in videoScreens) Screen.VideoSection else Screen.AudioSection, it) } ?: vm.pop() }

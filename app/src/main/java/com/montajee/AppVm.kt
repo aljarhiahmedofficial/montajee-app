@@ -46,6 +46,8 @@ sealed interface Screen {
     data object Captions : Screen
     data object EnhanceVideo : Screen
     data object EnhanceAudio : Screen
+    data object AudioTools : Screen
+    data object FxAdvanced : Screen
 }
 
 class AppVm : ViewModel() {
@@ -73,6 +75,7 @@ class AppVm : ViewModel() {
 
     val fx = FxParams()
     val studioFx = StudioFx()
+    val toolParams = ToolParams()
     var studioTick by mutableIntStateOf(0)
     var fxTick by mutableIntStateOf(0)
     val dnVideo = DenoiseParams()
@@ -232,6 +235,7 @@ class AppVm : ViewModel() {
         Screen.SpeedChange -> "SpeedChange"; Screen.ImagesToVideo -> "ImagesToVideo"
         Screen.BannedWords -> "BannedWords"; Screen.Captions -> "Captions"
         Screen.EnhanceVideo -> "EnhanceVideo"; Screen.EnhanceAudio -> "EnhanceAudio"
+        Screen.AudioTools -> "AudioTools"; Screen.FxAdvanced -> "FxAdvanced"
     }
 
     fun screenByName(n: String): Screen? = when (n) {
@@ -250,6 +254,7 @@ class AppVm : ViewModel() {
         "SpeedChange" -> Screen.SpeedChange; "ImagesToVideo" -> Screen.ImagesToVideo
         "BannedWords" -> Screen.BannedWords; "Captions" -> Screen.Captions
         "EnhanceVideo" -> Screen.EnhanceVideo; "EnhanceAudio" -> Screen.EnhanceAudio
+        "AudioTools" -> Screen.AudioTools; "FxAdvanced" -> Screen.FxAdvanced
         else -> null
     }
 

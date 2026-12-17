@@ -72,6 +72,8 @@ sealed interface Job {
     data class StudioSave(val dryPath: String, val fx: StudioFx, val name: String, val keepDry: Boolean = false) : Job
     /** Render a studio recording through the effect chain only, so the normal preview/export path can follow. */
     data class StudioRender(val dryPath: String, val fx: StudioFx) : Job
+    /** One audio-editor tool applied to a copy of the file (trim, fade, EQ, pitch, mix, ...). */
+    data class AudioTool(val path: String, val params: ToolParams) : Job
 }
 
 /** One timed caption line. Times are milliseconds on the video timeline. */
