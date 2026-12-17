@@ -252,9 +252,9 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     InfoCard("يحاكي صدى المكان: حجم المكان، امتصاص الحدة، تأخير البداية، العرض، والشدة.")
     SwitchRow("تفعيل الريفيرب", fx.reverbOn) { v -> onChange { fx.reverbOn = v } }
     if (fx.reverbOn) {
-        LabeledSlider("زمن الذيل (ثانية)", 0.4f + fx.revRoom * 2.6f, 0.4f..3f, 0.1f, { "%.1f ثانية".format(it) }) { v ->
+        LabeledSlider("زمن الذيل (ثانية)", 0.4f + fx.revRoom * 3.1f, 0.4f..3.5f, 0.1f, { "%.1f ثانية".format(it) }) { v ->
             onChange {
-                val t = ((v - 0.4f) / 2.6f).coerceIn(0f, 1f)
+                val t = ((v - 0.4f) / 3.1f).coerceIn(0f, 1f)
                 fx.revRoom = t
                 fx.revDamp = (0.75f - 0.45f * t).coerceIn(0.2f, 0.8f)
             }
