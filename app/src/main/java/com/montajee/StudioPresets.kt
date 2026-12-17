@@ -25,12 +25,12 @@ object StudioPresets {
     /** إعداد «أداء القراء»: سلسلة مضبوطة لصوت التلاوة — قريب وواضح مع ريفيرب خفيف جدًا. */
     fun applyReciter(f: StudioFx) {
         clear(f)
-        f.denoiseOn = true; f.denoiseStrength = 0.55f
-        f.hpfOn = true; f.hpfHz = 85f
+        f.denoiseOn = true; f.denoiseStrength = 0.6f
+        f.hpfOn = true; f.hpfHz = 90f
         f.eq[0] = -3f; f.eq[1] = -1f; f.eq[2] = 1f; f.eq[3] = -1f; f.eq[5] = 2f; f.eq[6] = 2f; f.eq[7] = 1f
         f.compOn = true; f.compThreshold = -22f; f.compRatio = 2.5f
         f.compAttackMs = 12f; f.compReleaseMs = 180f; f.compMakeupDb = 3f; f.compMix = 1f
-        f.reverbOn = true; f.revRoom = 0.35f; f.revDamp = 0.6f; f.revPreDelayMs = 25f; f.revWidth = 0.5f; f.revMix = 0.14f
+        f.reverbOn = true; f.revRoom = 0.55f; f.revDamp = 0.45f; f.revPreDelayMs = 28f; f.revWidth = 0.6f; f.revMix = 0.22f
         f.outputGainDb = 0f
         f.touch()
     }
