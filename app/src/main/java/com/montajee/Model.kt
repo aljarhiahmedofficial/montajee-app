@@ -70,6 +70,8 @@ sealed interface Job {
     data class Captions(val video: Uri, val lines: List<CaptionLine>, val color: Int, val sizePct: Float, val anchorX: Float, val anchorY: Float) : Job
     /** Render a studio recording (dry WAV) through the live effect chain and save it. */
     data class StudioSave(val dryPath: String, val fx: StudioFx, val name: String, val keepDry: Boolean = false) : Job
+    /** Render a studio recording through the effect chain only, so the normal preview/export path can follow. */
+    data class StudioRender(val dryPath: String, val fx: StudioFx) : Job
 }
 
 /** One timed caption line. Times are milliseconds on the video timeline. */

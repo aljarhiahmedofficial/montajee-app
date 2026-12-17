@@ -155,6 +155,7 @@ class JobService : Service() {
         is Job.Captions -> "جارٍ طبع النص على الفيديو"
         is Job.Enhance -> "جارٍ تحسين الصوت"
         is Job.StudioSave -> "جارٍ تجهيز التسجيل بالمؤثرات"
+        is Job.StudioRender -> "جارٍ معالجة التسجيل بالمؤثرات"
     }
 
     private fun describe(job: Job): Pair<String, String> = when (job) {
@@ -177,6 +178,7 @@ class JobService : Service() {
         is Job.Captions -> "نص على الفيديو" to "${job.lines.size} سطر"
         is Job.Enhance -> "تحسين الصوت" to "${(job.params.strength * 100).toInt()}٪"
         is Job.StudioSave -> "تسجيل الاستوديو" to job.fx.summary()
+        is Job.StudioRender -> "تسجيل الاستوديو" to job.fx.summary()
     }
 
     /** Main-thread part of a job: labels, the progress state and the foreground notification. */
@@ -243,6 +245,7 @@ class JobService : Service() {
                 is Job.Captions -> runCaptions(job)
                 is Job.Enhance -> runEnhance(job)
                 is Job.StudioSave -> runStudioSave(job)
+                is Job.StudioRender -> runStudioRender(job)
             }
         } catch (e: Throwable) {
             CrashReporter.log(this, "job:$label", e)
@@ -493,6 +496,56 @@ class JobService : Service() {
             } catch (e: Exception) {
                 CrashReporter.log(this, "studioSave", e)
                 handler.post { fail("تعذّر حفظ التسجيل (${e.javaClass.simpleName}).") }
+            }
+        }
+    }
+
+    /** يرندر التسجيل بالمؤثرات ويتركه في ملف مؤقت، ثم يمر على المعاينة والتصدير العاديين. */
+    private fun runStudioRender(j: Job.StudioRender) {
+        val src = File(j.dryPath)
+        if (!src.exists()) { fail("ملف التسجيل غير موجود. سجّل من جديد."); return }
+        val out = newOut("wav")
+        thread {
+            try {
+                val (rate, dry) = readWav16(src)
+                if (dry.isEmpty()) { handler.post { fail("التسجيل فاضي. سجّل من جديد.") }; return@thread }
+                val tailFrames = (j.fx.tailMs() * rate / 1000).toInt()
+                val total = dry.size + tailFrames
+                val buf = FloatArray(total)
+                System.arraycopy(dry, 0, buf, 0, dry.size)
+                val chain = LiveChain(j.fx, rate, 1)
+                var k = 0
+                while (k < total && !cancelled) {
+                    val n = minOf(4096, total - k)
+                    val block = FloatArray(n)
+                    System.arraycopy(buf, k, block, 0, n)
+                    chain.process(block, n)
+                    System.arraycopy(block, 0, buf, k, n)
+                    k += n
+                }
+                RandomAccessFile(out, "rw").use { raf ->
+                    val dataBytes = buf.size * 2
+                    val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    hdr.put("RIFF".toByteArray()); hdr.putInt(36 + dataBytes); hdr.put("WAVE".toByteArray())
+                    hdr.put("fmt ".toByteArray()); hdr.putInt(16); hdr.putShort(1); hdr.putShort(1)
+                    hdr.putInt(rate); hdr.putInt(rate * 2); hdr.putShort(2); hdr.putShort(16)
+                    hdr.put("data".toByteArray()); hdr.putInt(dataBytes)
+                    raf.write(hdr.array())
+                    val bytes = ByteArray(buf.size * 2)
+                    for (s in buf.indices) {
+                        val v = (buf[s] * 32767f).toInt().coerceIn(-32768, 32767)
+                        bytes[s * 2] = (v and 0xff).toByte()
+                        bytes[s * 2 + 1] = ((v shr 8) and 0xff).toByte()
+                    }
+                    raf.write(bytes)
+                }
+                handler.post {
+                    Bus.job.value = JobUi.Done(out.absolutePath, Kind.AUDIO, "التسجيل جاهز بالمؤثرات: ${j.fx.summary()}")
+                    finish("تم تجهيز التسجيل", "افتح منتاجي للمعاينة أو التصدير")
+                }
+            } catch (e: Exception) {
+                CrashReporter.log(this, "studioRender", e)
+                handler.post { fail("تعذّر تجهيز التسجيل (${e.javaClass.simpleName}).") }
             }
         }
     }

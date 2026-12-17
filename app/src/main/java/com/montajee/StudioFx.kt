@@ -1,89 +1,94 @@
 package com.montajee
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
 /**
  * إعدادات الاستوديو: كل مؤثر له مفتاح تشغيل وبارامترات مستقلة، مشتركة بين التسجيل الحي
  * والمعاينة والحفظ. كل القيم volatile حتى يقرأها خيط الصوت فورًا بدون قفل.
  */
 class StudioFx {
-    @Volatile var version = 0
+    var version by mutableStateOf(0)
 
     // المدخل والمونيتور
-    @Volatile var inputGainDb = 0f
-    @Volatile var monitorOn = true
-    @Volatile var monitorLevel = 0.85f
+    var inputGainDb by mutableStateOf(0f)
+    var monitorOn by mutableStateOf(true)
+    var monitorLevel by mutableStateOf(0.85f)
 
     // تقليل الضوضاء
-    @Volatile var denoiseOn = false
-    @Volatile var denoiseStrength = 0.5f
+    var denoiseOn by mutableStateOf(false)
+    var denoiseStrength by mutableStateOf(0.5f)
 
     // فلتر الترددات المنخفضة
-    @Volatile var hpfOn = false
-    @Volatile var hpfHz = 90f
+    var hpfOn by mutableStateOf(false)
+    var hpfHz by mutableStateOf(90f)
 
     /** عشرة ترددات: 31، 62، 125، 250، 500، 1k، 2k، 4k، 8k، 16k هرتز، بالديسيبل. */
-    val eq = FloatArray(10)
+    val eq = mutableStateListOf<Float>().also { l -> repeat(10) { l.add(0f) } }
 
     // الكومبريسور
-    @Volatile var compOn = false
-    @Volatile var compThreshold = -20f
-    @Volatile var compRatio = 3f
-    @Volatile var compAttackMs = 10f
-    @Volatile var compReleaseMs = 140f
-    @Volatile var compMakeupDb = 0f
-    @Volatile var compMix = 1f
+    var compOn by mutableStateOf(false)
+    var compThreshold by mutableStateOf(-20f)
+    var compRatio by mutableStateOf(3f)
+    var compAttackMs by mutableStateOf(10f)
+    var compReleaseMs by mutableStateOf(140f)
+    var compMakeupDb by mutableStateOf(0f)
+    var compMix by mutableStateOf(1f)
 
     // تصحيح الطبقة
-    @Volatile var tuneOn = false
-    @Volatile var tuneKey = 0
-    @Volatile var tuneScale = 1
-    @Volatile var tuneStrength = 0.85f
-    @Volatile var tuneSpeed = 0.55f
+    var tuneOn by mutableStateOf(false)
+    var tuneKey by mutableStateOf(0)
+    var tuneScale by mutableStateOf(1)
+    var tuneStrength by mutableStateOf(0.85f)
+    var tuneSpeed by mutableStateOf(0.55f)
 
     // هارموني وكورس
-    @Volatile var harmOn = false
-    @Volatile var harmVoices = 2
-    @Volatile var harmDetuneCents = 14f
-    @Volatile var harmMix = 0.35f
-    @Volatile var harmWidth = 0.6f
+    var harmOn by mutableStateOf(false)
+    var harmVoices by mutableStateOf(2)
+    var harmDetuneCents by mutableStateOf(14f)
+    var harmMix by mutableStateOf(0.35f)
+    var harmWidth by mutableStateOf(0.6f)
 
     // تغيير الطبقة ولون الصوت
-    @Volatile var shiftOn = false
-    @Volatile var shiftSemitones = 0f
-    @Volatile var formant = 0f
+    var shiftOn by mutableStateOf(false)
+    var shiftSemitones by mutableStateOf(0f)
+    var formant by mutableStateOf(0f)
 
     // فوكودر
-    @Volatile var vocoderOn = false
-    @Volatile var vocoderNote = 0f
-    @Volatile var vocoderBright = 0.5f
-    @Volatile var vocoderMix = 0.8f
+    var vocoderOn by mutableStateOf(false)
+    var vocoderNote by mutableStateOf(0f)
+    var vocoderBright by mutableStateOf(0.5f)
+    var vocoderMix by mutableStateOf(0.8f)
 
     // إيكو
-    @Volatile var echoOn = false
-    @Volatile var echoMs = 320f
-    @Volatile var echoFeedback = 0.35f
-    @Volatile var echoMix = 0.3f
-    @Volatile var echoDuck = 0f
+    var echoOn by mutableStateOf(false)
+    var echoMs by mutableStateOf(320f)
+    var echoFeedback by mutableStateOf(0.35f)
+    var echoMix by mutableStateOf(0.3f)
+    var echoDuck by mutableStateOf(0f)
 
     // ريفيرب
-    @Volatile var reverbOn = false
-    @Volatile var revRoom = 0.55f
-    @Volatile var revDamp = 0.45f
-    @Volatile var revPreDelayMs = 20f
-    @Volatile var revWidth = 0.7f
-    @Volatile var revMix = 0.25f
+    var reverbOn by mutableStateOf(false)
+    var revRoom by mutableStateOf(0.55f)
+    var revDamp by mutableStateOf(0.45f)
+    var revPreDelayMs by mutableStateOf(20f)
+    var revWidth by mutableStateOf(0.7f)
+    var revMix by mutableStateOf(0.25f)
 
     // فيبريتو
-    @Volatile var vibratoOn = false
-    @Volatile var vibRateHz = 5f
-    @Volatile var vibDepth = 0.3f
+    var vibratoOn by mutableStateOf(false)
+    var vibRateHz by mutableStateOf(5f)
+    var vibDepth by mutableStateOf(0.3f)
 
     // دستورشن
-    @Volatile var distOn = false
-    @Volatile var distDrive = 0.3f
-    @Volatile var distMix = 0.4f
+    var distOn by mutableStateOf(false)
+    var distDrive by mutableStateOf(0.3f)
+    var distMix by mutableStateOf(0.4f)
 
     // الخرج
-    @Volatile var outputGainDb = 0f
+    var outputGainDb by mutableStateOf(0f)
 
     fun touch() { version++ }
 

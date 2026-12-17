@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -46,6 +47,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -299,20 +304,24 @@ fun LabeledSlider(
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(
                 onClick = { onChange((value - step).coerceIn(range.start, range.endInclusive)) },
-                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "إنقاص $label" },
-            ) { Text("−") }
+                modifier = Modifier.heightIn(min = 56.dp).widthIn(min = 56.dp)
+                    .semantics { contentDescription = "إنقاص $label، القيمة الحالية ${format(value)}" },
+            ) { Text("−", style = MaterialTheme.typography.headlineSmall) }
             Slider(
                 value = value.coerceIn(range.start, range.endInclusive), onValueChange = { onChange(it) },
                 valueRange = range, steps = steps,
                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp).semantics {
-                    contentDescription = label
+                    contentDescription = "$label، ${format(value)}"
                     stateDescription = format(value)
+                    progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(range.start, range.endInclusive), range, steps)
+                    setProgress { v -> onChange(v.coerceIn(range.start, range.endInclusive)); true }
                 },
             )
             OutlinedButton(
                 onClick = { onChange((value + step).coerceIn(range.start, range.endInclusive)) },
-                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "زيادة $label" },
-            ) { Text("+") }
+                modifier = Modifier.heightIn(min = 56.dp).widthIn(min = 56.dp)
+                    .semantics { contentDescription = "زيادة $label، القيمة الحالية ${format(value)}" },
+            ) { Text("+", style = MaterialTheme.typography.headlineSmall) }
         }
     }
 }
@@ -347,13 +356,17 @@ fun <T> ChoiceGroup(
 
 @Composable
 fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    // mergeDescendants: قارئ الشاشة يرى الصف كعنصر واحد قابل للتشغيل، مش مفتاح بدون أكشن.
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .semantics { stateDescription = if (checked) "مفعّل" else "متوقف" },
+            .semantics(mergeDescendants = true) {
+                stateDescription = if (checked) "مفعّل" else "متوقف"
+                onClick(label = if (checked) "إيقاف $label" else "تشغيل $label") { onChange(!checked); true }
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }

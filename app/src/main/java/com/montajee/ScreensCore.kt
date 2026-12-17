@@ -296,6 +296,8 @@ fun AudioExportScreen(vm: AppVm) {
     val ctx = LocalContext.current
     val path = vm.resultPath
     var title by remember { mutableStateOf("منتاجي") }
+    var artist by remember { mutableStateOf("") }
+    var album by remember { mutableStateOf("") }
     val formats = listOf("m4a", "mp3", "wav")
     var format by remember { mutableStateOf("m4a") }
     val bitrates = listOf(96, 128, 192, 256, 320)
@@ -308,13 +310,24 @@ fun AudioExportScreen(vm: AppVm) {
                 title, { title = it }, label = { Text("اسم الملف") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
             )
+            androidx.compose.material3.OutlinedTextField(
+                artist, { artist = it }, label = { Text("اسم الفنان (اختياري)") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+            )
+            androidx.compose.material3.OutlinedTextField(
+                album, { album = it }, label = { Text("الألبوم أو التفاصيل (اختياري)") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+            )
             ChoiceGroup("الصيغة", formats, format, { it.uppercase() }) { format = it }
             if (format != "wav") ChoiceGroup("الجودة", bitrates, bitrate, { "$it كيلوبت/ثانية" }) { bitrate = it }
             InfoCard("يُحفظ في Music/Montajee.")
             PrimaryButton("حفظ نهائي") {
                 val same = path.endsWith("." + format)
                 val params = if (same) null else ConvertParams(format, if (format == "wav") 1411 else bitrate, 44100, false)
-                startJob(vm, ctx, Job.SaveAudio(path, title.trim().ifEmpty { "منتاجي" }, params), Screen.AudioExport)
+                val base = title.trim().ifEmpty { "منتاجي" }
+                val withArtist = if (artist.isBlank()) base else "${artist.trim()} - $base"
+                val full = if (album.isBlank()) withArtist else "$withArtist (${album.trim()})"
+                startJob(vm, ctx, Job.SaveAudio(path, full, params), Screen.AudioExport)
             }
         }
     }

@@ -87,6 +87,9 @@ fun StudioScreen(vm: AppVm) {
             InfoCard("المؤثرات الحالية: ${fx.summary()}. تأخير تقديري ${rec.latencyMs} مللي ثانية. استخدم سماعة سلكية لأقل تأخير.")
             SectionTitle("بدّل الإعداد أثناء التسجيل")
             ChoiceGroup("إعداد جاهز", StudioPresets.all, preset, { it.name }) { p -> preset = p; change { p.apply(fx) } }
+            SectionTitle("تعديل المؤثرات أثناء التسجيل")
+            InfoCard("أي شريط تغيّره هنا بيتطبق على صوتك في نفس اللحظة.")
+            FxPanel(fx, tick) { change(it) }
             if (rec.paused) PrimaryButton("استئناف التسجيل") { StudioRecorder.resume(ctx); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
             else SecondaryButton("إيقاف مؤقت") { StudioRecorder.pause(ctx) }
             SecondaryButton("إلغاء وإعادة التسجيل من الأول") { StudioRecorder.cancel(ctx) }
@@ -108,10 +111,14 @@ fun StudioScreen(vm: AppVm) {
                     value = name, onValueChange = { name = it }, label = { Text("اسم التسجيل") },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
-                PrimaryButton("حفظ التسجيل بالمؤثرات") {
+                PrimaryButton("معاينة وتصدير (كل الصيغ)") {
+                    startJob(vm, ctx, Job.StudioRender(dryPath!!, fx.copy()), Screen.Recorder)
+                }
+                SecondaryButton("حفظ سريع WAV بالمؤثرات") {
                     startJob(vm, ctx, Job.StudioSave(dryPath!!, fx.copy(), name.ifBlank { "تسجيل صوتي" }), Screen.Recorder)
                 }
                 SecondaryButton("إلغاء التسجيل وإعادة من الأول") { dryPath = null; Bus.studio.value = StudioUi.Idle }
+                InfoCard("بعد المعاينة تقدر تصدّر بأي صيغة، أو تطبّق ميزة تانية على التسجيل، أو تحوّله فيديو بصورة.")
             } else {
                 SectionTitle("قبل التسجيل: اضبط المؤثرات")
                 ChoiceGroup("إعداد جاهز", StudioPresets.all, preset, { "${it.name}، ${it.hint}" }) { p -> preset = p; change { p.apply(fx) } }
