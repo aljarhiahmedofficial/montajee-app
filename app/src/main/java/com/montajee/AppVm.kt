@@ -72,6 +72,8 @@ class AppVm : ViewModel() {
     var retry: Screen? = null
 
     val fx = FxParams()
+    val studioFx = StudioFx()
+    var studioTick by mutableIntStateOf(0)
     var fxTick by mutableIntStateOf(0)
     val dnVideo = DenoiseParams()
     val dnAudio = DenoiseParams()

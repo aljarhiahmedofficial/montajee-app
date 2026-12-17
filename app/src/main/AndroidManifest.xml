@@ -37,6 +37,10 @@
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
         <service
+            android:name=".StudioRecorder"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <service
             android:name=".RecordService"
             android:exported="false"
             android:foregroundServiceType="microphone" />

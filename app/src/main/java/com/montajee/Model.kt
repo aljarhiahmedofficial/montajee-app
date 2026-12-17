@@ -68,6 +68,8 @@ sealed interface Job {
     data class Enhance(val uri: Uri, val isVideo: Boolean, val params: EnhanceParams) : Job
     /** Burn timed text lines into the video. */
     data class Captions(val video: Uri, val lines: List<CaptionLine>, val color: Int, val sizePct: Float, val anchorX: Float, val anchorY: Float) : Job
+    /** Render a studio recording (dry WAV) through the live effect chain and save it. */
+    data class StudioSave(val dryPath: String, val fx: StudioFx, val name: String, val keepDry: Boolean = false) : Job
 }
 
 /** One timed caption line. Times are milliseconds on the video timeline. */
@@ -89,6 +91,7 @@ object Bus {
     @Volatile var pending: Job? = null
 
     val rec = MutableStateFlow<RecUi>(RecUi.Idle)
+    val studio = MutableStateFlow<StudioUi>(StudioUi.Idle)
 }
 
 sealed interface RecUi {

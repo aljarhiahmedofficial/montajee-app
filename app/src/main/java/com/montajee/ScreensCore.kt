@@ -161,7 +161,7 @@ fun AudioSectionScreen(vm: AppVm) {
         if (vm.audio != null) InfoCard("الملف الصوتي الحالي: ${vm.audioName}")
         SectionCard("إضافة صدى وترددات", "صدى ومعادل ترددات") { vm.push(Screen.FxSetup) }
         SectionCard("قص الصوت", "موجة مرئية وعلامات") { vm.push(Screen.AudioTrim) }
-        SectionCard("تسجيل الصوت", "من المايكروفون") { vm.push(Screen.Recorder) }
+        SectionCard("الاستوديو", "تسجيل بمؤثرات حية") { vm.push(Screen.Recorder) }
         SectionCard("تحسين الصوت", "رفع الصوت وتنقيته") { vm.push(Screen.EnhanceAudio) }
         SectionCard("إزالة الضوضاء من الصوت", "تنظيف الصوت") { vm.push(Screen.AudioDenoiseSetup) }
         SectionCard("تحويل صيغة الصوت", "MP3، WAV، M4A") { vm.push(Screen.ConvertAudio) }
