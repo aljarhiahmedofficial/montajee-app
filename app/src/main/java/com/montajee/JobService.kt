@@ -98,6 +98,9 @@ class JobService : Service() {
     private var workerThread: HandlerThread? = null
     private var worker: Handler? = null
     private var transformer: Transformer? = null
+    /** Looper the running Transformer was built on; every Media3 call has to come back to it. */
+    @Volatile private var transformerLooper: Looper? = null
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
     @Volatile private var noFgs = false
     private var outFile: File? = null
     private var polling = false
@@ -210,7 +213,8 @@ class JobService : Service() {
         // Opening the media, reading its metadata and driving the encoder all happen on a worker
         // thread with its own Looper. Doing that on the UI thread is what used to freeze the screen
         // right after the export details were entered and save was pressed.
-        ensureWorker().post { execute(job) }
+        holdWakeLock()
+        postJob { execute(job) }
     }
 
     /** A Looper thread for the job work; Media3 builds its Transformer on the calling thread. */
@@ -223,6 +227,37 @@ class JobService : Service() {
         workerThread = nt
         worker = nh
         return nh
+    }
+
+    /** Runs work on the job thread: the one thread allowed to build and call the Transformer. */
+    private fun postJob(block: () -> Unit) {
+        ensureWorker().post {
+            try {
+                block()
+            } catch (t: Throwable) {
+                CrashReporter.log(this, "jobThread", t)
+                fail("تعذّر إتمام المعالجة (${t.javaClass.simpleName}). جرّب ملفًا آخر أو أرسل تقرير الخطأ من الإعدادات.")
+            }
+        }
+    }
+
+    /** Keeps the CPU awake so encoding carries on when the screen turns off or the user leaves. */
+    private fun holdWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(android.os.PowerManager::class.java) ?: return
+            val wl = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "montajee:job")
+            wl.setReferenceCounted(false)
+            wl.acquire(60 * 60 * 1000L)
+            wakeLock = wl
+        } catch (t: Throwable) {
+            CrashReporter.log(this, "wakelock", t)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) { }
+        wakeLock = null
     }
 
     private fun execute(job: Job) {
@@ -334,15 +369,15 @@ class JobService : Service() {
                     notify(buildNotification("جارٍ تحليل الصوت لاكتشاف الصمت", p, false))
                 } }
             }
-            handler.post {
-                if (cancelled) return@post
-                if (res == null) { fail("تعذّر تحليل الصوت. تأكد أن الفيديو يحتوي على مسار صوت."); return@post }
+            postJob {
+                if (cancelled) return@postJob
+                if (res == null) { fail("تعذّر تحليل الصوت. تأكد أن الفيديو يحتوي على مسار صوت."); return@postJob }
                 val d = if (dur > 0) dur else res.durationMs
                 val keep = AudioAnalysis.speechSegments(res, d, j.strength, j.minSilenceMs, j.padMs)
                 val kept = keep.sumOf { it.endMs - it.startMs }
                 val removed = d - kept
-                if (keep.isEmpty()) { fail("الفيديو كله يبدو صامتًا بهذه الإعدادات. خفّف قوة الإزالة."); return@post }
-                if (removed < 300) { fail("لم يُعثر على صمت يستحق الحذف. ارفع قوة الإزالة أو قلّل أقل مدة للصمت."); return@post }
+                if (keep.isEmpty()) { fail("الفيديو كله يبدو صامتًا بهذه الإعدادات. خفّف قوة الإزالة."); return@postJob }
+                if (removed < 300) { fail("لم يُعثر على صمت يستحق الحذف. ارفع قوة الإزالة أو قلّل أقل مدة للصمت."); return@postJob }
                 val gaps = keep.size - 1
                 val note = "تم حذف ${removed / 1000} ثانية من الصمت (حوالي ${if (gaps < 0) 0 else gaps + 1} مقطع متبقٍ)."
                 Bus.job.value = JobUi.Running(label, 0)
@@ -914,6 +949,9 @@ class JobService : Service() {
     private fun startTransformer(
         composition: Composition, out: File, enc: DefaultEncoderFactory, videoMime: String?, onDone: () -> Unit,
     ) {
+        // Media3 records the Looper of the thread that builds the Transformer and rejects every call
+        // from any other thread. Keep that Looper and send every later call back to it.
+        val appLooper = Looper.myLooper() ?: Looper.getMainLooper()
         val b = Transformer.Builder(this)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .setEncoderFactory(enc)
@@ -931,22 +969,27 @@ class JobService : Service() {
             }
         }).build()
         transformer = t
+        transformerLooper = appLooper
         t.start(composition, out.absolutePath)
-        startPolling(t)
+        startPolling(t, appLooper)
     }
 
-    private fun startPolling(t: Transformer) {
+    /**
+     * Reads progress on the Transformer's own Looper. Asking from any other thread throws inside
+     * Media3 ("Transformer is accessed on the wrong thread"), which used to close the app mid-export.
+     */
+    private fun startPolling(t: Transformer, looper: Looper) {
         polling = true
         lastProgress = -1
         val holder = ProgressHolder()
-        // Progress is read on the same worker thread that drives the Transformer, and the screen is
-        // only told when the number actually changes, so nothing here touches the UI thread.
-        val w = ensureWorker()
+        val h = Handler(looper)
+        var misses = 0
         val r = object : Runnable {
             override fun run() {
                 if (!polling) return
                 try {
                     if (t.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                        misses = 0
                         val p = holder.progress.coerceIn(0, 100)
                         if (p != lastProgress) {
                             lastProgress = p
@@ -956,33 +999,50 @@ class JobService : Service() {
                     }
                 } catch (e: Throwable) {
                     // A refused progress query must never take the app down mid-export.
+                    misses++
                     CrashReporter.log(this@JobService, "progressPoll", e)
+                    if (misses > 20) { polling = false; return }
                 }
-                try { w.postDelayed(this, 500) } catch (_: Throwable) { }
+                try { h.postDelayed(this, 500) } catch (_: Throwable) { }
             }
         }
-        w.post(r)
+        h.post(r)
     }
 
     private fun cancelJob() {
         cancelled = true
-        jobActive = false
         polling = false
-        try { transformer?.cancel() } catch (_: Exception) {}
-        outFile?.delete()
         Bus.job.value = JobUi.Idle
-        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Throwable) { }
-        stopSelf()
+        // cancel() is a Transformer call too, so it goes back to the thread that built it.
+        val stop = Runnable {
+            try { transformer?.cancel() } catch (_: Throwable) {}
+            outFile?.delete()
+            releaseWakeLock()
+            jobActive = false
+            try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Throwable) { }
+            stopSelf()
+        }
+        val l = transformerLooper
+        when {
+            l != null && l != Looper.myLooper() -> Handler(l).post(stop)
+            l != null -> stop.run()
+            else -> {
+                val w = worker
+                if (w != null) w.post(stop) else stop.run()
+            }
+        }
     }
 
     private fun fail(msg: String) {
         jobActive = false
+        releaseWakeLock()
         Bus.job.value = JobUi.Failed(msg)
         finish("تعذّرت المعالجة", "افتح منتاجي للتفاصيل")
     }
 
     private fun finish(title: String, text: String) {
         jobActive = false
+        releaseWakeLock()
         val n = try { NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(title).setContentText(text)
@@ -1086,6 +1146,7 @@ class JobService : Service() {
     override fun onDestroy() {
         polling = false
         jobActive = false
+        releaseWakeLock()
         workerThread?.quitSafely()
         workerThread = null
         worker = null
