@@ -272,10 +272,22 @@ val videoScreens = setOf(Screen.EchoRange, Screen.MergeVideos, Screen.MixSetup, 
 @Composable
 fun AudioPreviewScreen(vm: AppVm) {
     val path = vm.resultPath
-    val ps = rememberPState(path?.let { File(it).toUri() })
+    // المقارنة: الأصل الخام (قبل المؤثرات) والنسخة المعالجة. الافتراضي إنه يسمع المعالجة.
+    var original by remember { mutableStateOf(false) }
+    val playing = if (original && vm.comparePath != null) vm.comparePath else path
+    val ps = rememberPState(playing?.let { File(it).toUri() })
     val ctx = LocalContext.current
     Page("معاينة الصوت", { vm.pop() }) {
         if (ps != null) PlayerControls(ps, fine = false)
+        if (vm.comparePath != null) {
+            InfoCard(
+                if (original) "بتسمع الأصل دلوقتي: فيه الضوضاء زي ما اتسجلت."
+                else "بتسمع النسخة المعالجة: فيها المؤثرات وإزالة الضوضاء."
+            )
+            SecondaryButton(
+                if (original) "اسمع بعد التنظيف والمؤثرات" else "اسمع الأصل قبل التنظيف"
+            ) { original = !original }
+        }
         if (vm.resultNote.isNotEmpty()) InfoCard(vm.resultNote)
         PrimaryButton("حفظ في المعرض (مجلد Music/Montajee)") { vm.push(Screen.AudioExport) }
         if (path != null && path.endsWith(".wav")) {

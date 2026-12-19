@@ -112,9 +112,11 @@ fun RecorderActiveScreen(vm: AppVm) {
                 InfoCard("المدة ${spoken(dryDur)}. تحب تحفظ التسجيل ولا تلغيه؟")
                 PrimaryButton("حفظ التسجيل") {
                     val p = if (setup.format == "m4a") ConvertParams("m4a", setup.bitrateKbps, setup.rate, setup.channels == 1) else null
+                    vm.comparePath = dryPath
                     startJob(vm, ctx, Job.StudioSave(dryPath!!, fx.copy(), name.ifBlank { "تسجيل صوتي" }, false, p), Screen.Recorder)
                 }
                 SecondaryButton("معاينة قبل الحفظ") {
+                    vm.comparePath = dryPath
                     startJob(vm, ctx, Job.StudioRender(dryPath!!, fx.copy()), Screen.Recorder)
                 }
                 SecondaryButton("إلغاء التسجيل") {

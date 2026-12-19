@@ -48,8 +48,9 @@ class DenoiseChannel(private val sampleRate: Int, strength: Float, fftSize: Int 
     private var deEssEnv = 0f
 
     private var s = strength.coerceIn(0f, 1f)
-    private var alpha = 1.2f + 0.3f * s
-    private var floorGain = if (s < 0.05f) 1f else 0.25f      // -12 ديسيبل
+    private var alpha = 1.3f + 0.4f * s
+    // أرضية الكسب -18 ديسيبل: الضوضاء تختفي فعلاً بدل ما تفضل مسموعة
+    private var floorGain = if (s < 0.05f) 1f else 0.125f
     private val speechLo = max(1, (300.0 * n / sampleRate).toInt())
     private val speechHi = min(bins - 1, (4000.0 * n / sampleRate).toInt())
     private val deEssCoef = (1.0 - kotlin.math.exp(-2.0 * PI * 5000.0 / sampleRate)).toFloat()
@@ -57,8 +58,8 @@ class DenoiseChannel(private val sampleRate: Int, strength: Float, fftSize: Int 
     /** عينة واحدة داخل، عينة واحدة خارج (بعد التأخير). */
     fun next(x0: Float): Float {
         s = strength.coerceIn(0f, 1f)
-        alpha = 1.2f + 0.3f * s
-        floorGain = if (s < 0.05f) 1f else 0.25f
+        alpha = 1.3f + 0.4f * s
+        floorGain = if (s < 0.05f) 1f else 0.125f
         var x = x0
         // expander ناعم: بيقلل السكوت بالتدريج بدل القطع
         val a = abs(x)
@@ -94,15 +95,26 @@ class DenoiseChannel(private val sampleRate: Int, strength: Float, fftSize: Int 
             im[i] = 0f
         }
         fft(re, im, false)
+        // هل فيه كلام في الفريم ده؟ بنقارن طاقة نطاق الكلام بأرضية الضوضاء.
+        // لو مفيش كلام، بنشيل الضوضاء بأقصى قوة بدل ما نحمي نطاق فاضي.
+        var speechNow = false
+        if (noiseFrames >= profileFrames) {
+            var e = 0f; var en = 0f
+            for (k in speechLo..speechHi) {
+                e += sqrt(re[k] * re[k] + im[k] * im[k])
+                en += noise[k]
+            }
+            speechNow = e > en * 1.7f
+        }
         for (k in 0 until bins) {
             val mag = sqrt(re[k] * re[k] + im[k] * im[k])
             if (noiseFrames < profileFrames) {
                 noise[k] += mag
             } else {
-                if (k in speechLo..speechHi) {
+                if (speechNow && k in speechLo..speechHi) {
                     // حماية الكلام: طرح أخف وأرضية أعلى
-                    val a = alpha * 0.65f
-                    val fl = max(floorGain, 0.45f)
+                    val a = alpha * 0.5f
+                    val fl = max(floorGain, 0.6f)
                     val g = max(fl, 1f - a * (noise[k] / max(mag, 1e-6f)))
                     prevGain[k] = prevGain[k] * 0.55f + g * 0.45f
                 } else {

@@ -74,6 +74,8 @@ class AppVm : ViewModel() {
     var resultPath by mutableStateOf<String?>(null)
     var resultKind by mutableStateOf(Kind.VIDEO)
     var resultNote by mutableStateOf("")
+    /** المسار الخام (قبل المؤثرات) عشان المستخدم يقارن الأصل بالنسخة المنظفة في المعاينة. */
+    var comparePath by mutableStateOf<String?>(null)
     var retry: Screen? = null
 
     val fx = FxParams()

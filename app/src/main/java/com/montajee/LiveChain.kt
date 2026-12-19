@@ -22,7 +22,20 @@ class LiveChain(
     private val channels: Int,
     /** مسار المعاينة الحية: بيشيل إزالة الضوضاء الطيفية الثقيلة عشان الصوت ما يتقطعش أثناء التسجيل. */
     private val preview: Boolean = false,
+    /** وضع الأداء: أجهزة ضعيفة = جاف + ريفيرب خفيف بس، والمؤثرات الكاملة على الملف بعد التسجيل. */
+    private val light: Boolean = false,
+    /** نسبة الـwatchdog: البلوك اللي بياخد أكتر من النسبة دي من مدة البلوك بيتحسب تقيل. */
+    private val watchdogRatio: Double = 0.5,
 ) {
+
+    /** يتبعت لما الـwatchdog يخفف مؤثر عشان الصوت ما يقطعش (الرسالة للمستخدم). */
+    var onDegrade: ((Int, String) -> Unit)? = null
+    /** 0 = كل المؤثرات، 1 = بدون ريفيرب، 2 = بدون معادل، 3 = بدون كومبريسور. */
+    @Volatile var degradeLevel = 0
+        private set
+    /** آخر زمن لكل مرحلة بالمللي (تشخيص): فلتر، تنظيف، معادل، كومبريسور، طبقة، إيكو/ريفيرب. */
+    val stageMs = FloatArray(8)
+    private var overruns = 0
 
     private class Biquad {
         var b0 = 1f; var b1 = 0f; var b2 = 0f; var a1 = 0f; var a2 = 0f
@@ -190,7 +203,7 @@ class LiveChain(
         echoSamples = (p.echoMs * sampleRate / 1000f).toInt().coerceIn(1, maxDelay - 1)
         echoFb = p.echoFeedback.coerceIn(0f, 0.85f); echoMix = p.echoMix.coerceIn(0f, 1f)
         echoDuck = p.echoDuck.coerceIn(0f, 1f)
-        revOn = p.reverbOn; revFb = 0.7f + 0.28f * p.revRoom.coerceIn(0f, 1f)
+        revOn = p.reverbOn && degradeLevel < 1; revFb = 0.7f + 0.28f * p.revRoom.coerceIn(0f, 1f)
         revDamp = 0.1f + 0.7f * p.revDamp.coerceIn(0f, 1f); revMix = p.revMix.coerceIn(0f, 1f)
         revWidth = p.revWidth.coerceIn(0f, 1f)
         preSamples = (p.revPreDelayMs * sampleRate / 1000f).coerceIn(1f, (preBuf[0].size - 3).toFloat())
@@ -203,12 +216,26 @@ class LiveChain(
         vibOn = p.vibratoOn; vibRate = p.vibRateHz.coerceIn(0.2f, 10f).toDouble()
         vibDepth = p.vibDepth.coerceIn(0f, 1f)
         distOn = p.distOn; distDrive = 1f + p.distDrive.coerceIn(0f, 1f) * 24f; distMix = p.distMix.coerceIn(0f, 1f)
+
+        if (light) {
+            // جهاز ضعيف: جاف + ريفيرب خفيف بس. أي مؤثر تقيل بيتطبق على الملف بعد التسجيل.
+            tuneOn = false; harmOn = false; shiftOn = false; vocOn = false
+            echoOn = false; distOn = false; vibOn = false; compOn = false; eqActive = false
+            revOn = p.reverbOn; revMix = minOf(p.revMix.coerceIn(0f, 1f), 0.18f)
+            revFb = 0.66f; revDamp = 0.55f
+        }
+        // درجات التخفيف التلقائي (watchdog): 1 ريفيرب، 2 معادل، 3 كومبريسور
+        if (degradeLevel >= 1) revOn = false
+        if (degradeLevel >= 2) eqActive = false
+        if (degradeLevel >= 3) compOn = false
     }
 
     /** يعالج [frames] إطارًا في [data] (متشابكة) في مكانها. */
     fun process(data: FloatArray, frames: Int) {
         if (seen != p.version) refresh()
-        val t0 = if (preview && gateOn) System.nanoTime() else 0L
+        val watch = preview
+        val t0 = if (watch) System.nanoTime() else 0L
+        var tHpf = 0L; var tDen = 0L; var tEq = 0L; var tComp = 0L; var tTune = 0L; var tRev = 0L
         val inv = 1f / (1f + 0f)
         for (n in 0 until frames) {
             // كشف الطبقة كل 512 عينة قبل المعالجة
@@ -236,17 +263,28 @@ class LiveChain(
 
                 // فلتر منخفض
                 if (hpfOn) {
+                    val ts = if (watch && c == 0) System.nanoTime() else 0L
                     val y = hpfA * (hpfZ[c][1] + x - hpfZ[c][0])
                     hpfZ[c][0] = x; hpfZ[c][1] = y; x = y
+                    if (ts != 0L) tHpf += System.nanoTime() - ts
                 }
 
                 // تقليل ضوضاء طيفي: بصمة ضوضاء + طرح متحفظ + حماية نطاق الكلام + expander ناعم
-                if (gateOn) x = denoise[c].next(x)
+                if (gateOn) {
+                    val ts = if (watch && c == 0) System.nanoTime() else 0L
+                    x = denoise[c].next(x)
+                    if (ts != 0L) tDen += System.nanoTime() - ts
+                }
                 // الترددات
-                if (eqActive) for (b in 0 until 10) x = eqBands[c][b].p(x)
+                if (eqActive) {
+                    val ts = if (watch && c == 0) System.nanoTime() else 0L
+                    for (b in 0 until 10) x = eqBands[c][b].p(x)
+                    if (ts != 0L) tEq += System.nanoTime() - ts
+                }
 
                 // كومبريسور
                 if (compOn) {
+                    val ts = if (watch && c == 0) System.nanoTime() else 0L
                     val a = abs(x)
                     compEnv[c] = if (a > compEnv[c]) a * (1f - cAtk) + compEnv[c] * cAtk else a * (1f - cRel) + compEnv[c] * cRel
                     val db = 20f * kotlin.math.log10(compEnv[c].coerceAtLeast(1e-6f))
@@ -254,6 +292,7 @@ class LiveChain(
                     val reduce = if (over > 0f) over * (1f - 1f / cRatio) else 0f
                     val g = dbToGain(-reduce) * cMake
                     x = x * (1f - cMix) + x * g * cMix
+                    if (ts != 0L) tComp += System.nanoTime() - ts
                 }
 
                 // أوتوتيون
@@ -312,6 +351,7 @@ class LiveChain(
 
                 // ريفيرب
                 if (revOn) {
+                    val ts = if (watch && c == 0) System.nanoTime() else 0L
                     val pre = preBuf[c]
                     val dpos = preW - (preSamples + preModDepth * sin(preModPhase).toFloat())
                     val fd = kotlin.math.floor(dpos.toDouble())
@@ -342,6 +382,7 @@ class LiveChain(
                     val w = if (c == 0) 1f - revWidth * 0.3f else 1f + revWidth * 0.3f
                     // Dry ثابت دايمًا، والـWet بس هو اللي بيتغير مع شريط القوة.
                     x += wet * revMix * 1.35f * w
+                    if (ts != 0L) tRev += System.nanoTime() - ts
                 }
 
                 // فيبريتو
@@ -385,12 +426,31 @@ class LiveChain(
             }
         }
         if (t0 != 0L) {
-            val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+            val totalNs = System.nanoTime() - t0
+            val elapsedMs = totalNs / 1_000_000.0
             val blockMs = frames * 1000.0 / sampleRate
-            if (elapsedMs > blockMs * 0.6) {
-                // البلوك بقى بطيء على الجهاز: بنطفّي إزالة الضوضاء الحية بدل ما الصوت يتقطع.
-                liveDenoiseAllowed = false
-            }
+            stageMs[0] = tHpf / 1e6f; stageMs[1] = tDen / 1e6f; stageMs[2] = tEq / 1e6f
+            stageMs[3] = tComp / 1e6f; stageMs[4] = tTune / 1e6f; stageMs[5] = tRev / 1e6f
+            stageMs[6] = (totalNs / 1e6f - (tHpf + tDen + tEq + tComp + tTune + tRev) / 1e6f)
+            stageMs[7] = blockMs.toFloat()
+            // watchdog: لو المعالجة عدّت نص مدة البلوك ٣ مرات ورا بعض، بنخفف مؤثر تقيل بدل التقطيع.
+            if (elapsedMs > blockMs * watchdogRatio) {
+                overruns++
+                if (overruns >= 3) {
+                    overruns = 0
+                    val next = degradeLevel + 1
+                    if (next <= 3) {
+                        degradeLevel = next
+                        seen = -1
+                        val msg = when (next) {
+                            1 -> "خففت الريفيرب عشان الصوت ما يقطعش."
+                            2 -> "خففت الريفيرب والمعادل عشان الصوت ما يقطعش."
+                            else -> "خففت الريفيرب والمعادل والكومبريسور عشان الصوت ما يقطعش."
+                        }
+                        try { onDegrade?.invoke(next, msg) } catch (_: Throwable) { }
+                    }
+                }
+            } else if (overruns > 0) overruns = 0
         }
     }
 

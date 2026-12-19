@@ -38,6 +38,8 @@ class StudioRecorder : Service() {
     @Volatile private var restartRequested = false
     private var worker: Thread? = null
     @Volatile private var rate = 48000
+    private var tts: android.speech.tts.TextToSpeech? = null
+    @Volatile private var saidPerf = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,9 +87,16 @@ class StudioRecorder : Service() {
         var file = File(dir, "studio_${System.currentTimeMillis()}.wav")
         while (true) {
             val fm = settings
-            val setup = fm.setup
+            val setup0 = fm.setup
+            // جهاز ضعيف: مونو ٤٤٫١ كيلوهرتز وسلسلة خفيفة، عشان الصوت ما يقطعش أثناء التسجيل.
+            val weak = DevicePerf.isWeak()
+            val setup = if (weak) setup0.copy(rate = 44100, channels = 1) else setup0
             rate = setup.rate.coerceIn(8000, 192000)
             val ch = if (setup.channels == 2) 2 else 1
+            if (weak && !saidPerf) {
+                saidPerf = true
+                say("الجهاز ده اقتصادي، فهشغّل معاينة خفيفة عشان الصوت ما يقطعش. كل المؤثرات بتتطبق على التسجيل بعد ما تخلص.")
+            }
             // 24 بت بيتسجل من المايك بالـfloat (أدق من 16 بت)، والـWAV بيتكتب 24 بت فعلاً.
             val bits = if (setup.format == "wav" && setup.bits == 24) 24 else 16
             val useFloat = bits == 24
@@ -130,7 +139,8 @@ class StudioRecorder : Service() {
 
             // مسار المعاينة مخفف: المؤثرات الأساسية بس، وإزالة الضوضاء الطيفية بتتحسب بعد التسجيل
             // على الملف نفسه، فالصوت ما بيتقطعش أثناء الكلام.
-            val chain = LiveChain(fm.fx, rate, ch, preview = true)
+            val chain = LiveChain(fm.fx, rate, ch, preview = true, light = weak)
+            chain.onDegrade = { _, msg -> say(msg) }
 
             // كاتب الملف في ثريد منفصل: القرص ما بيوقفش الصوت ولا المونيتور.
             val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(96)
@@ -291,7 +301,12 @@ class StudioRecorder : Service() {
             .addAction(0, "إيقاف التسجيل", stop).build()
     }
 
-    override fun onDestroy() { running = false; super.onDestroy() }
+    override fun onDestroy() {
+        running = false
+        try { tts?.stop(); tts?.shutdown() } catch (_: Throwable) { }
+        tts = null
+        super.onDestroy()
+    }
 
     companion object {
         const val NOTIF_ID = 4103
@@ -322,6 +337,30 @@ class StudioRecorder : Service() {
         fun stop(ctx: Context) = cmd(ctx, ACTION_STOP)
         fun cancel(ctx: Context) = cmd(ctx, ACTION_CANCEL)
     }
+
+    /** إعلان صوتي قصير للمستخدم (تخفيف المؤثرات أو وضع الأداء) من غير ما يوقف التسجيل. */
+    private fun say(text: String) {
+        android.os.Handler(mainLooper).post {
+            try {
+                var t = tts
+                if (t == null) {
+                    t = android.speech.tts.TextToSpeech(applicationContext) { st ->
+                        if (st == android.speech.tts.TextToSpeech.SUCCESS) {
+                            try {
+                                val r = tts?.setLanguage(java.util.Locale("ar", "EG"))
+                                if (r == android.speech.tts.TextToSpeech.LANG_MISSING_DATA ||
+                                    r == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
+                                    tts?.setLanguage(java.util.Locale("ar"))
+                                }
+                            } catch (_: Throwable) { }
+                        }
+                    }
+                    tts = t
+                }
+                t?.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "sr" + System.nanoTime())
+            } catch (_: Throwable) { }
+        }
+    }
 }
 
 /** إعدادات بدء التسجيل: المؤثرات مشتركة بالمرجع حتى تُعدَّل أثناء التسجيل. */
@@ -339,4 +378,5 @@ sealed interface StudioUi {
     ) : StudioUi
     data class Done(val dryPath: String, val durationMs: Long) : StudioUi
     data class Failed(val message: String) : StudioUi
+
 }

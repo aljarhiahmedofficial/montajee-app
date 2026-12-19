@@ -100,7 +100,8 @@ class DenoiseEngine(private val params: DenoiseParams, private val sampleRate: I
         fft(c.re, c.im, false)
         // Over-subtraction 1.3 ثابت، وأرضية الكسب -12 ديسيبل (وأعمق شوية مع زيادة القوة).
         val alpha = 1.3f
-        val gMin = 10f.pow(-(12f + 8f * strength) / 20f)
+        // أرضية الكسب: -18 ديسيبل في الوضع المتوسط وأعمق مع زيادة القوة (الضوضاء تختفي فعلاً)
+        val gMin = 10f.pow(-(18f + 10f * strength) / 20f)
         val xiMin = 10f.pow(-25f / 20f)
         for (k in 0 until bins) {
             val p = c.re[k] * c.re[k] + c.im[k] * c.im[k]
