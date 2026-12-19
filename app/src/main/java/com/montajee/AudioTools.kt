@@ -437,7 +437,7 @@ object AudioTools {
         return WavIo.Audio(src.rate, src.channels, res)
     }
 
-    /** سلسلة مؤثرات الغناء (Voloco) على ملف كامل. */
+    /** سلسلة مؤثرات الغناء على ملف كامل. */
     private fun liveFx(src: WavIo.Audio, fx: StudioFx): WavIo.Audio {
         val chain = LiveChain(fx, src.rate, src.channels)
         val inter = FloatArray(src.frames * src.channels)

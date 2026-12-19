@@ -18,9 +18,19 @@ import kotlin.math.sqrt
  *
  * كل قناة ليها حالتها. التأخير الكلي إطار واحد (1024 عينة، ~21 مللي ثانية عند 48 كيلو).
  */
-class DenoiseChannel(private val sampleRate: Int, strength: Float, fftSize: Int = 1024) {
+class DenoiseChannel(
+    private val sampleRate: Int,
+    strength: Float,
+    fftSize: Int = 1024,
+    protect: Float = 0.6f,
+    gateSens: Float = 0.5f,
+) {
 
     @Volatile var strength: Float = strength.coerceIn(0f, 1f)
+    /** حماية نطاق الكلام 0..1. */
+    @Volatile var protect: Float = protect.coerceIn(0f, 1f)
+    /** حساسية السكوت 0..1. */
+    @Volatile var gateSens: Float = gateSens.coerceIn(0f, 1f)
 
     private val n = fftSize.coerceIn(256, 4096)
     private val hop = n / 2
@@ -104,7 +114,8 @@ class DenoiseChannel(private val sampleRate: Int, strength: Float, fftSize: Int 
                 e += sqrt(re[k] * re[k] + im[k] * im[k])
                 en += noise[k]
             }
-            speechNow = e > en * 1.7f
+            // حساسية السكوت: كل ما زادت، الفريم بيتحسب سكوت أسهل فالتنظيف يبقى أقوى
+            speechNow = e > en * (1.0f + 1.2f * gateSens.coerceIn(0f, 1f))
         }
         for (k in 0 until bins) {
             val mag = sqrt(re[k] * re[k] + im[k] * im[k])
@@ -113,8 +124,9 @@ class DenoiseChannel(private val sampleRate: Int, strength: Float, fftSize: Int 
             } else {
                 if (speechNow && k in speechLo..speechHi) {
                     // حماية الكلام: طرح أخف وأرضية أعلى
-                    val a = alpha * 0.5f
-                    val fl = max(floorGain, 0.6f)
+                    val pr = protect.coerceIn(0f, 1f)
+                    val a = alpha * (0.30f + 0.55f * (1f - pr))
+                    val fl = max(floorGain, 0.45f + 0.45f * pr)
                     val g = max(fl, 1f - a * (noise[k] / max(mag, 1e-6f)))
                     prevGain[k] = prevGain[k] * 0.55f + g * 0.45f
                 } else {

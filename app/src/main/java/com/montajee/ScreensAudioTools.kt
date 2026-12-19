@@ -21,7 +21,7 @@ import androidx.compose.ui.semantics.stateDescription
 private class ToolDef(val kind: String, val name: String, val hint: String)
 
 private val toolDefs = listOf(
-    // ترتيب زي محرر Lexis: تحديد وقص وحذف، ثم إدراج، ثم فيد، ثم مستوى، ثم ترددات وضغط، ثم طبقة وإيقاع، ثم مؤثرات، ثم دمج، ثم قنوات
+    // الترتيب: تحديد وقص وحذف، ثم إدراج، ثم فيد، ثم مستوى، ثم ترددات وضغط، ثم طبقة وإيقاع، ثم مؤثرات، ثم دمج، ثم قنوات
     ToolDef("trim", "قص (Trim)", "تحتفظ بالجزء المحدد بس وتشيل الباقي"),
     ToolDef("delete", "حذف مقطع (Delete)", "تحذف الجزء المحدد وتسيب الباقي"),
     ToolDef("silence", "إدراج صمت (Insert Silence)", "تحط فترة سكوت عند المكان المحدد"),

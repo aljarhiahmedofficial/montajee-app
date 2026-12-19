@@ -94,7 +94,7 @@ class LiveChain(
     private val hpf = Array(channels) { Biquad() }
     private val hpfZ = Array(channels) { FloatArray(2) }
     private val compEnv = Array(channels) { 0f }
-    private val denoise = Array(channels) { DenoiseChannel(sampleRate, p.denoiseStrength, if (preview) 512 else 1024) }
+    private val denoise = Array(channels) { DenoiseChannel(sampleRate, p.denoiseStrength, if (preview) 512 else 1024, p.denoiseProtect, p.denoiseGate) }
     /** بيتقفل تلقائيًا لو معالجة البلوك عدّت 60% من مدة البلوك في الوضع الحي. */
     @Volatile private var liveDenoiseAllowed = true
     private val gateEnv = Array(channels) { 0f }
@@ -173,7 +173,11 @@ class LiveChain(
         hpfA = (1.0 / (1.0 + 2.0 * PI * p.hpfHz.coerceIn(40f, 400f) / sampleRate)).toFloat()
         // التنظيف الطيفي على الملف بعد التسجيل بس. مسار المونيتورينج الحي من غير أي طرح طيفي.
         gateOn = p.denoiseOn && !preview
-        for (c in 0 until channels) denoise[c].strength = p.denoiseStrength
+        for (c in 0 until channels) {
+            denoise[c].strength = p.denoiseStrength
+            denoise[c].protect = p.denoiseProtect
+            denoise[c].gateSens = p.denoiseGate
+        }
         for (c in 0 until channels) {
             nbLow[c].reset(); nbHigh[c].reset()
             nbLow[c].lowPass(320.0, 0.7, sampleRate)

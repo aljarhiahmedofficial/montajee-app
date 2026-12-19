@@ -20,6 +20,10 @@ class StudioFx {
     // تقليل الضوضاء
     var denoiseOn by mutableStateOf(false)
     var denoiseStrength by mutableStateOf(0.5f)
+    /** حماية نطاق الكلام 0..1: كل ما زادت، التدخل في الكلام يقل. */
+    var denoiseProtect by mutableStateOf(0.6f)
+    /** حساسية السكوت 0..1: كل ما زادت، بيعتبر السكوت سكوت أسرع وينظف أقوى. */
+    var denoiseGate by mutableStateOf(0.5f)
     /** إزالة الضوضاء أثناء التسجيل نفسه (مطفية افتراضيًا لأنها قد تسبب تقطيع). */
     var denoiseLive by mutableStateOf(false)
 
@@ -108,6 +112,7 @@ class StudioFx {
     fun copy(): StudioFx = StudioFx().also { d ->
         d.inputGainDb = inputGainDb; d.monitorOn = monitorOn; d.monitorLevel = monitorLevel
         d.denoiseOn = denoiseOn; d.denoiseStrength = denoiseStrength; d.denoiseLive = denoiseLive
+        d.denoiseProtect = denoiseProtect; d.denoiseGate = denoiseGate
         d.hpfOn = hpfOn; d.hpfHz = hpfHz
         for (i in eq.indices) d.eq[i] = eq[i]
         d.compOn = compOn; d.compThreshold = compThreshold; d.compRatio = compRatio

@@ -20,10 +20,11 @@ object FxStore {
 
     /** حفظ مؤجّل بسيط: السحب على الشريط بيعمل تغييرات كتير في الثانية، مش لازم نكتبهم كلهم. */
     fun save(ctx: Context, f: StudioFx) {
+        // حفظ فوري: أي تأجيل معناه إن المستخدم لو دخل المعاينة ورجع ممكن يلاقي القيم القديمة.
         app = ctx.applicationContext
-        pending = f
+        pending = null
         main.removeCallbacks(flushTask)
-        main.postDelayed(flushTask, 400)
+        write(ctx.applicationContext, f)
     }
 
     /** حفظ فوري (عند onPause أو الإغلاق). */
@@ -39,6 +40,7 @@ object FxStore {
             val o = JSONObject()
             o.put("inputGainDb", f.inputGainDb.toDouble()); o.put("monitorOn", f.monitorOn); o.put("monitorLevel", f.monitorLevel.toDouble())
             o.put("denoiseOn", f.denoiseOn); o.put("denoiseStrength", f.denoiseStrength.toDouble()); o.put("denoiseLive", f.denoiseLive)
+            o.put("denoiseProtect", f.denoiseProtect.toDouble()); o.put("denoiseGate", f.denoiseGate.toDouble())
             o.put("hpfOn", f.hpfOn); o.put("hpfHz", f.hpfHz.toDouble())
             val eq = ArrayList<Double>()
             for (i in f.eq.indices) eq.add(f.eq[i].toDouble())
@@ -84,6 +86,8 @@ object FxStore {
         f.denoiseOn = o.optBoolean("denoiseOn", false)
         f.denoiseStrength = f(o, "denoiseStrength", 0.5f, 0f, 1f)
         f.denoiseLive = o.optBoolean("denoiseLive", false)
+        f.denoiseProtect = f(o, "denoiseProtect", 0.6f, 0f, 1f)
+        f.denoiseGate = f(o, "denoiseGate", 0.5f, 0f, 1f)
         f.hpfOn = o.optBoolean("hpfOn", false)
         f.hpfHz = f(o, "hpfHz", 90f, 40f, 400f)
         val eq = o.optJSONArray("eq")

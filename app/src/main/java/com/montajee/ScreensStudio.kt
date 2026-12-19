@@ -210,13 +210,31 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
 
     SectionTitle("تنظيف الضوضاء")
     InfoCard("يشيل الضوضاء الخلفية من الكلام نفسه مش وقت السكوت بس، ويخفض الترددات الواطية زي دوشة المروحة.")
-    SwitchRow("تقليل الضوضاء", fx.denoiseOn) { v -> onChange { fx.denoiseOn = v } }
+    SwitchRow("إزالة الضوضاء", fx.denoiseOn) { v -> onChange { fx.denoiseOn = v } }
     if (fx.denoiseOn) {
-        InfoCard("تنظيف طيفي: التطبيق بياخد بصمة ضوضاء من أول التسجيل ويشيلها من الكلام، مع حماية نطاق الكلام عشان الصوت يفضل طبيعي.")
-        LabeledSlider("قوة إزالة الضوضاء", fx.denoiseStrength * 100f, 0f..100f, 1f, { it.toInt().toString() }) { v ->
+        InfoCard("لوحة إزالة الضوضاء: التنظيف بيتطبق على التسجيل بعد ما تخلص، وكل شريط هنا بيغيّر الناتج فعلاً. جرب وشوف الفرق من زرار المقارنة في المعاينة.")
+        LabeledSlider("قوة التنظيف", fx.denoiseStrength * 100f, 0f..100f, 5f, { it.toInt().toString() }) { v ->
             onChange { fx.denoiseStrength = (v / 100f).coerceIn(0f, 1f) }
         }
-        InfoCard("التنظيف بيشتغل على الملف بعد التسجيل، مش أثناءه: أثناء التسجيل بتسمع نفسك بصدى ومعادل خفيف بدون أي تقطيع.")
+        LabeledSlider("حماية الصوت", fx.denoiseProtect * 100f, 0f..100f, 5f, { it.toInt().toString() }) { v ->
+            onChange { fx.denoiseProtect = (v / 100f).coerceIn(0f, 1f) }
+        }
+        LabeledSlider("قطع الترددات الواطية", fx.hpfHz, 40f..200f, 10f, { "${it.toInt()} هرتز" }) { v ->
+            onChange { fx.hpfOn = true; fx.hpfHz = v }
+        }
+        LabeledSlider("حساسية السكوت", fx.denoiseGate * 100f, 0f..100f, 5f, { it.toInt().toString() }) { v ->
+            onChange { fx.denoiseGate = (v / 100f).coerceIn(0f, 1f) }
+        }
+        LabeledSlider("مكسب الخرج", fx.outputGainDb, -12f..12f, 1f, ::db) { v ->
+            onChange { fx.outputGainDb = v }
+        }
+        SecondaryButton("إرجاع إزالة الضوضاء للافتراضي") {
+            onChange {
+                fx.denoiseStrength = 0.5f; fx.denoiseProtect = 0.6f
+                fx.denoiseGate = 0.5f; fx.hpfHz = 90f; fx.outputGainDb = 0f
+            }
+        }
+        InfoCard("الافتراضي: قوة ٥٠، حماية ٦٠، قطع ٩٠ هرتز، حساسية ٥٠، ومكسب الخرج صفر.")
     }
     SwitchRow("قطع الترددات الواطية", fx.hpfOn) { v -> onChange { fx.hpfOn = v } }
     if (fx.hpfOn) LabeledSlider("تردد القطع", fx.hpfHz, 40f..300f, 10f, { "${it.toInt()} هرتز" }) { v -> onChange { fx.hpfHz = v } }
@@ -345,10 +363,12 @@ fun FxHubScreen(vm: AppVm) {
     Page("مؤثرات الصوت", { vm.pop() }) {
         AudioInput(vm)
         InfoCard("المؤثرات هنا بتشتغل على أي ملف صوت، وبتحفظ نسخة جديدة والملف الأصلي بيفضل زي ما هو.")
-        SectionTitle("مؤثرات الغناء والكلام (Voloco)")
+        SectionTitle("المستوى الأول")
+        InfoCard("أدوات التحرير الأولى: المؤثرات اللي بتغيّر شكل الصوت نفسه.")
         InfoCard("أوتوتيون، هارموني، فوكودر، كومبريسور، معادل، إيكو، ريفيرب، فيبريتو، دستورشن، تغيير طبقة. تظبطها وتسمعها قبل الحفظ.")
         PrimaryButton("افتح مؤثرات الغناء", enabled = vm.audio != null) { vm.push(Screen.FxAdvanced) }
-        SectionTitle("أدوات التحرير (Lexis Audio Editor)")
+        SectionTitle("المستوى الثاني")
+        InfoCard("أدوات التحرير الثانية: القص والمستوى والترددات والدمج.")
         InfoCard("قص، حذف، إدراج صمت، فيد، تسوية، تضخيم، إزالة ضوضاء، إيكولايزر، كومبريسور، طبقة، إيقاع، سرعة، دمج، قنوات.")
         PrimaryButton("افتح أدوات التحرير", enabled = vm.audio != null) { vm.push(Screen.AudioTools) }
     }
