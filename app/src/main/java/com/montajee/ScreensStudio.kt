@@ -216,17 +216,21 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
         LabeledSlider("قوة التنظيف", fx.denoiseStrength * 100f, 0f..100f, 5f, { it.toInt().toString() }) { v ->
             onChange { fx.denoiseStrength = (v / 100f).coerceIn(0f, 1f) }
         }
-        LabeledSlider("حماية الصوت", fx.denoiseProtect * 100f, 0f..100f, 5f, { it.toInt().toString() }) { v ->
-            onChange { fx.denoiseProtect = (v / 100f).coerceIn(0f, 1f) }
-        }
-        LabeledSlider("قطع الترددات الواطية", fx.hpfHz, 40f..200f, 10f, { "${it.toInt()} هرتز" }) { v ->
-            onChange { fx.hpfOn = true; fx.hpfHz = v }
-        }
-        LabeledSlider("حساسية السكوت", fx.denoiseGate * 100f, 0f..100f, 5f, { it.toInt().toString() }) { v ->
-            onChange { fx.denoiseGate = (v / 100f).coerceIn(0f, 1f) }
-        }
-        LabeledSlider("مكسب الخرج", fx.outputGainDb, -12f..12f, 1f, ::db) { v ->
-            onChange { fx.outputGainDb = v }
+        var adv by remember { mutableStateOf(false) }
+        SecondaryButton(if (adv) "إخفاء الإعدادات المتقدمة" else "إعدادات متقدمة") { adv = !adv }
+        if (adv) {
+            LabeledSlider("حماية الصوت", fx.denoiseProtect * 100f, 0f..100f, 5f, { it.toInt().toString() }) { v ->
+                onChange { fx.denoiseProtect = (v / 100f).coerceIn(0f, 1f) }
+            }
+            LabeledSlider("قطع الترددات الواطية", fx.hpfHz, 40f..200f, 10f, { "${it.toInt()} هرتز" }) { v ->
+                onChange { fx.hpfOn = true; fx.hpfHz = v }
+            }
+            LabeledSlider("حساسية السكوت", fx.denoiseGate * 100f, 0f..100f, 5f, { it.toInt().toString() }) { v ->
+                onChange { fx.denoiseGate = (v / 100f).coerceIn(0f, 1f) }
+            }
+            LabeledSlider("مكسب الخرج", fx.outputGainDb, -12f..12f, 1f, ::db) { v ->
+                onChange { fx.outputGainDb = v }
+            }
         }
         SecondaryButton("إرجاع إزالة الضوضاء للافتراضي") {
             onChange {
@@ -234,7 +238,7 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
                 fx.denoiseGate = 0.5f; fx.hpfHz = 90f; fx.outputGainDb = 0f
             }
         }
-        InfoCard("الافتراضي: قوة ٥٠، حماية ٦٠، قطع ٩٠ هرتز، حساسية ٥٠، ومكسب الخرج صفر.")
+        InfoCard("الافتراضي: قوة ٥٠، وفي الإعدادات المتقدمة: حماية ٦٠، قطع ٩٠ هرتز، حساسية ٥٠، ومكسب الخرج صفر.")
     }
     SwitchRow("قطع الترددات الواطية", fx.hpfOn) { v -> onChange { fx.hpfOn = v } }
     if (fx.hpfOn) LabeledSlider("تردد القطع", fx.hpfHz, 40f..300f, 10f, { "${it.toInt()} هرتز" }) { v -> onChange { fx.hpfHz = v } }

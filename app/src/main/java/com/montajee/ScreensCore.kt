@@ -144,6 +144,7 @@ fun VideoSectionScreen(vm: AppVm) {
         SectionCard("قص الفيديو", "أجزاء أو مقطع محدد") { vm.push(Screen.TrimMenu) }
         SectionCard("دمج الفيديوهات", "مقاطع متعددة في ملف واحد") { vm.push(Screen.MergeVideos) }
         SectionCard("إزالة الصمت", "حذف فترات الهدوء") { vm.push(Screen.SilenceSetup) }
+        SectionCard("مؤثرات صوتية على مناطق من الفيديو", "كل المؤثرات على مقاطع تحددها: صدى، ريفيرب، معادل، كومبريسور، تغيير طبقة، فيبريتو، دستورشن، فلتر، وتنظيف ضوضاء") { vm.push(Screen.FxRegions) }
         SectionCard("صدى على جزء من الصوت", "صدى أو ريفرب لمقطع محدد") { vm.push(Screen.EchoRange) }
         SectionCard("إزالة الضوضاء من الفيديو", "تنظيف صوت الفيديو") { vm.push(Screen.VideoDenoiseSetup) }
         SectionCard("استخراج الصوت من الفيديو", "ملف صوتي مستقل") { vm.push(Screen.ExtractAudio) }
@@ -267,7 +268,7 @@ fun VideoPreviewScreen(vm: AppVm) {
     }
 }
 
-val videoScreens = setOf(Screen.EchoRange, Screen.MergeVideos, Screen.MixSetup, Screen.TrimRegions, Screen.TrimNormal, Screen.SilenceSetup, Screen.VideoDenoiseSetup, Screen.ExtractAudio, Screen.ExportSetup)
+val videoScreens = setOf(Screen.EchoRange, Screen.FxRegions, Screen.MergeVideos, Screen.MixSetup, Screen.TrimRegions, Screen.TrimNormal, Screen.SilenceSetup, Screen.VideoDenoiseSetup, Screen.ExtractAudio, Screen.ExportSetup)
 
 @Composable
 fun AudioPreviewScreen(vm: AppVm) {

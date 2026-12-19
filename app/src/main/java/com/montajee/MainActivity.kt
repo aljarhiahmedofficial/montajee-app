@@ -81,6 +81,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioDenoiseSetup -> "إزالة ضوضاء الصوت"
         Screen.ConvertAudio -> "تحويل صيغة الصوت"
         Screen.EchoRange -> "صدى على جزء من الصوت"
+        Screen.FxRegions -> "مؤثرات صوتية على مناطق من الفيديو"
         Screen.ImageToVideoSetup -> "صوت إلى فيديو"
         Screen.Progress -> "المعالجة"
         Screen.VideoPreview -> "معاينة الفيديو"
@@ -126,6 +127,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioDenoiseSetup -> AudioDenoiseScreen(vm)
         Screen.ConvertAudio -> ConvertAudioScreen(vm)
         Screen.EchoRange -> EchoRangeScreen(vm)
+        Screen.FxRegions -> FxRegionsScreen(vm)
         Screen.ImageToVideoSetup -> ImageToVideoScreen(vm)
         Screen.Progress -> ProgressScreen(vm, activity)
         Screen.VideoPreview -> VideoPreviewScreen(vm)

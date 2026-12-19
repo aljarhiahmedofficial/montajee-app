@@ -32,6 +32,7 @@ sealed interface Screen {
     data object AudioDenoiseSetup : Screen
     data object ConvertAudio : Screen
     data object EchoRange : Screen
+    data object FxRegions : Screen
     data object ImageToVideoSetup : Screen
     data object Progress : Screen
     data object VideoPreview : Screen
@@ -233,7 +234,7 @@ class AppVm : ViewModel() {
         Screen.ExtractAudio -> "ExtractAudio"; Screen.ExportSetup -> "ExportSetup"
         Screen.FxSetup -> "FxSetup"; Screen.AudioTrim -> "AudioTrim"; Screen.Recorder -> "Recorder"
         Screen.AudioDenoiseSetup -> "AudioDenoiseSetup"; Screen.ConvertAudio -> "ConvertAudio"
-        Screen.EchoRange -> "EchoRange"; Screen.ImageToVideoSetup -> "ImageToVideoSetup"
+        Screen.EchoRange -> "EchoRange"; Screen.FxRegions -> "FxRegions"; Screen.ImageToVideoSetup -> "ImageToVideoSetup"
         Screen.Progress -> "Progress"; Screen.VideoPreview -> "VideoPreview"; Screen.AudioPreview -> "AudioPreview"
         Screen.AudioExport -> "AudioExport"
         Screen.Settings -> "Settings"; Screen.About -> "About"; Screen.Projects -> "Projects"
@@ -255,7 +256,7 @@ class AppVm : ViewModel() {
         "ExtractAudio" -> Screen.ExtractAudio; "ExportSetup" -> Screen.ExportSetup
         "FxSetup" -> Screen.FxSetup; "AudioTrim" -> Screen.AudioTrim; "Recorder" -> Screen.Recorder
         "AudioDenoiseSetup" -> Screen.AudioDenoiseSetup; "ConvertAudio" -> Screen.ConvertAudio
-        "EchoRange" -> Screen.EchoRange; "ImageToVideoSetup" -> Screen.ImageToVideoSetup
+        "EchoRange" -> Screen.EchoRange; "FxRegions" -> Screen.FxRegions; "ImageToVideoSetup" -> Screen.ImageToVideoSetup
         "Progress" -> Screen.Progress; "VideoPreview" -> Screen.VideoPreview; "AudioPreview" -> Screen.AudioPreview
         "AudioExport" -> Screen.AudioExport
         "Settings" -> Screen.Settings; "About" -> Screen.About; "Projects" -> Screen.Projects

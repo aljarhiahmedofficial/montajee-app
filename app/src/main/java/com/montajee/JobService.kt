@@ -149,6 +149,7 @@ class JobService : Service() {
         is Job.Merge -> "جارٍ دمج الفيديوهات"
         is Job.ConvertAudio -> "جارٍ تحويل الصيغة"
         is Job.EchoRange -> "جارٍ تطبيق الصدى"
+        is Job.FxRegions -> "جارٍ تطبيق المؤثرات على المناطق"
         is Job.VideoDenoise -> "جارٍ إزالة الضوضاء من الفيديو"
         is Job.AudioDenoise -> "جارٍ إزالة الضوضاء من الصوت"
         is Job.ImageToVideo -> "جارٍ تحويل الصوت إلى فيديو"
@@ -175,6 +176,7 @@ class JobService : Service() {
         is Job.ConvertAudio -> "تحويل الصيغة" to job.params.format.uppercase()
         is Job.ImageToVideo -> "صورة إلى فيديو" to "${job.width}×${job.height}"
         is Job.EchoRange -> "صدى على جزء" to ""
+        is Job.FxRegions -> "مؤثرات صوتية على مناطق" to ""
         is Job.SaveAudio -> "حفظ الصوت" to ""
         is Job.Speed -> "تغيير السرعة" to "${job.rate}×"
         is Job.ImagesToVideo -> "فيديو من الصور" to "${job.images.size} صورة"
@@ -276,6 +278,7 @@ class JobService : Service() {
                 is Job.Merge -> runMerge(job)
                 is Job.ConvertAudio -> runConvert(job)
                 is Job.EchoRange -> runEchoRange(job)
+                is Job.FxRegions -> runFxRegions(job)
                 is Job.Speed -> runSpeed(job)
                 is Job.ImagesToVideo -> runImagesToVideo(job)
                 is Job.MuteRange -> runMuteRange(job)
@@ -411,6 +414,41 @@ class JobService : Service() {
         startTransformer(Composition.Builder(videoSeq, audioSeq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
             Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "الصدى من ${s / 1000} إلى ${e / 1000} ثانية، وباقي الصوت كما هو.")
             finish("اكتمل الصدى", "افتح منتاجي لمعاينة النتيجة")
+        }
+    }
+
+    // ---------- مؤثرات صوتية على مناطق من الفيديو ----------
+
+    private fun runFxRegions(j: Job.FxRegions) {
+        if (hasAudioTrack(this, j.video) == false) { fail("هذا الفيديو لا يحتوي على صوت."); return }
+        val dur = readDurationMs(this, j.video)
+        val regs = j.regions.filter { it.endMs - it.startMs >= 100 }.sortedBy { it.startMs }
+        if (regs.isEmpty()) { fail("حدد منطقة واحدة على الأقل، ومدة كل منطقة ١٠٠ مللي ثانية على الأقل."); return }
+        val info = readVideoInfo(this, j.video)
+        val items = ArrayList<EditedMediaItem>()
+        var pos = 0L
+        for (r in regs) {
+            val s = r.startMs.coerceAtLeast(pos)
+            val e = if (dur > 0) r.endMs.coerceAtMost(dur) else r.endMs
+            if (e - s < 100) continue
+            if (s - pos > 50) items.add(clipped(j.video, Seg(pos, s), true))
+            val mid = EditedMediaItem.Builder(
+                MediaItem.Builder().setUri(j.video).setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder().setStartPositionMs(s).setEndPositionMs(e).build()
+                ).build()
+            ).setRemoveVideo(true)
+                .setEffects(Effects(listOf(RangeFxProcessor(r.fx.copy(), e - s)), emptyList())).build()
+            items.add(mid)
+            pos = e
+        }
+        if (dur > 0 && dur - pos > 50) items.add(clipped(j.video, Seg(pos, dur), true))
+        if (items.isEmpty()) { fail("المناطق المحددة خارج مدة الفيديو."); return }
+        val audioSeq = EditedMediaItemSequence.Builder(items).build()
+        val videoSeq = EditedMediaItemSequence.Builder(EditedMediaItem.Builder(MediaItem.fromUri(j.video)).build()).build()
+        val out = newOut("mp4")
+        startTransformer(Composition.Builder(videoSeq, audioSeq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "${regs.size} منطقة بمؤثراتها، وباقي الصوت كما هو.")
+            finish("اكتملت المؤثرات", "افتح منتاجي لمعاينة النتيجة")
         }
     }
 

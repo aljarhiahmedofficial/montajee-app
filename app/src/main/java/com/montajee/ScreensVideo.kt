@@ -376,3 +376,79 @@ fun ExportScreen(vm: AppVm) {
         }
     }
 }
+
+// ---------- مؤثرات صوتية على مناطق من الفيديو ----------
+
+/** أنواع المؤثرات المتاحة على المنطقة، وكل واحد بيبني سلسلة مؤثرات كاملة. */
+private val regionKinds = listOf(
+    "صدى", "ريفيرب", "معادل", "كومبريسور", "تغيير طبقة", "فيبريتو", "دستورشن", "فلتر واطي", "تنظيف ضوضاء",
+)
+
+private fun regionFx(kind: String, strength: Float): StudioFx {
+    val f = StudioFx()
+    val s = strength.coerceIn(0f, 1f)
+    when (kind) {
+        "صدى" -> { f.echoOn = true; f.echoMs = 300f; f.echoFeedback = 0.35f; f.echoMix = s }
+        "ريفيرب" -> { f.reverbOn = true; f.revRoom = 0.7f; f.revMix = s * 0.6f }
+        "معادل" -> { f.eq[5] = 8f * s; f.eq[7] = 5f * s; f.eq[2] = -3f * s }
+        "كومبريسور" -> { f.compOn = true; f.compMix = s; f.compThreshold = -24f; f.compRatio = 4f }
+        "تغيير طبقة" -> { f.shiftOn = true; f.shiftSemitones = -5f * s }
+        "فيبريتو" -> { f.vibratoOn = true; f.vibDepth = s }
+        "دستورشن" -> { f.distOn = true; f.distMix = s * 0.5f }
+        "فلتر واطي" -> { f.hpfOn = true; f.hpfHz = 60f + 340f * s }
+        "تنظيف ضوضاء" -> { f.denoiseOn = true; f.denoiseStrength = s }
+    }
+    f.touch()
+    return f
+}
+
+@Composable
+fun FxRegionsScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    val ps = rememberPState(vm.video)
+    var start by remember { mutableLongStateOf(0L) }
+    var end by remember { mutableLongStateOf(0L) }
+    var kind by remember { mutableStateOf(regionKinds[0]) }
+    var strength by remember { mutableFloatStateOf(0.5f) }
+    val regions = remember { androidx.compose.runtime.mutableStateListOf<Job.Region>() }
+    LaunchedEffect(ps?.dur) { if (ps != null && ps.dur > 0 && end == 0L) end = ps.dur }
+    Page("مؤثرات صوتية على مناطق من الفيديو", { vm.pop() }) {
+        VideoInput(vm)
+        InfoCard("حدد المنطقة بأزرار البداية والنهاية، اختار المؤثر وقوته، وبعدين «أضف المنطقة». تقدر تضيف أكتر من منطقة، وكل منطقة بمؤثرها.")
+        if (ps != null) {
+            VideoSurface(ps)
+            PlayerControls(ps)
+            SectionTitle("المنطقة الحالية")
+            Text("من ${spoken(start)} إلى ${spoken(end)}", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            PrimaryButton("تحديد البداية من الموضع الحالي") {
+                if (ps.pos < end - 100) start = ps.pos.coerceAtLeast(0)
+            }
+            SecondaryButton("البداية - ٠٫١ ثانية") { start = (start - 100).coerceAtLeast(0) }
+            SecondaryButton("البداية + ٠٫١ ثانية") { if (start + 100 < end) start += 100 }
+            PrimaryButton("تحديد النهاية من الموضع الحالي") {
+                if (ps.pos > start + 100) end = if (ps.dur > 0) ps.pos.coerceAtMost(ps.dur) else ps.pos
+            }
+            SecondaryButton("النهاية - ٠٫١ ثانية") { if (end - 100 > start) end -= 100 }
+            SecondaryButton("النهاية + ٠٫١ ثانية") {
+                end = if (ps.dur > 0) (end + 100).coerceAtMost(ps.dur) else end + 100
+            }
+            SectionTitle("المؤثر")
+            ChoiceGroup("نوع المؤثر", regionKinds, kind, { it }) { k -> kind = k }
+            LabeledSlider("قوة المؤثر", strength, 0f..1f, 0.05f, ::pct) { strength = it }
+            PrimaryButton("أضف المنطقة", enabled = end - start >= 100) {
+                regions.add(Job.Region(start, end, regionFx(kind, strength)))
+            }
+        }
+        if (regions.isNotEmpty()) {
+            SectionTitle("المناطق المضافة")
+            regions.forEachIndexed { i, r ->
+                InfoCard("منطقة ${i + 1}: من ${spoken(r.startMs)} إلى ${spoken(r.endMs)}، المؤثر: ${r.fx.summary()}")
+                SecondaryButton("حذف منطقة ${i + 1}") { regions.removeAt(i) }
+            }
+            PrimaryButton("تطبيق المؤثرات وحفظ النتيجة", enabled = vm.video != null) {
+                startJob(vm, ctx, Job.FxRegions(vm.video!!, regions.toList()), Screen.FxRegions)
+            }
+        }
+    }
+}

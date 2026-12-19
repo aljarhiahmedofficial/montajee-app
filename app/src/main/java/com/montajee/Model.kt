@@ -58,6 +58,9 @@ sealed interface Job {
     data class ConvertAudio(val audio: Uri, val params: ConvertParams, val name: String) : Job
     /** Echo/reverb on one marked range of a video's audio; the rest stays untouched. */
     data class EchoRange(val video: Uri, val startMs: Long, val endMs: Long, val fx: FxParams) : Job
+    /** منطقة زمنية في الفيديو بمؤثر كامل (نفس سلسلة الاستوديو). */
+    data class Region(val startMs: Long, val endMs: Long, val fx: StudioFx)
+    data class FxRegions(val video: Uri, val regions: List<Region>) : Job
     /** Speed the whole video up or down, audio kept in sync and pitch preserved. */
     data class Speed(val video: Uri, val rate: Float) : Job
     /** Build a video from still images shown one after another, with optional music. */
