@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
         // Coming back from the system file picker after the process was reclaimed must not drop the
         // user back to the home screen with the chosen file gone.
         vm.restoreFrom(savedInstanceState)
+        // إعدادات المسجل والكاميرا بتترجع زي ما المستخدم سابها
+        FxStore.load(this, vm.studioFx)
         setContent {
             MontajeeTheme {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -37,6 +39,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        try { FxStore.save(this, vm.studioFx) } catch (_: Throwable) { }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -91,6 +98,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioTools -> "أدوات تحرير الصوت"
         Screen.FxAdvanced -> "مؤثرات الغناء"
         Screen.BlindCamera -> "كاميرا الكفيف"
+        Screen.BlindCameraLive -> "كاميرا الكفيف"
         Screen.RecorderActive -> "التسجيل"
     }
     BackHandler(enabled = vm.stack.size > 1) {
@@ -134,7 +142,8 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.EnhanceAudio -> EnhanceScreen(vm, false)
         Screen.AudioTools -> AudioToolsScreen(vm)
         Screen.FxAdvanced -> FxAdvancedScreen(vm)
-        Screen.BlindCamera -> BlindCameraScreen(activity)
+        Screen.BlindCamera -> BlindCameraSetupScreen(vm)
+        Screen.BlindCameraLive -> BlindCameraLiveScreen(activity)
         Screen.RecorderActive -> RecorderActiveScreen(vm)
     }
         UpdateOverlay(vm, ctx)

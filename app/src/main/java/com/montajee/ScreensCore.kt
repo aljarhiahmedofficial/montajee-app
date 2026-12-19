@@ -369,6 +369,12 @@ fun SettingsScreen(vm: AppVm) {
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         InfoCard("التطبيق يتحقق من التحديثات من هنا وعند الفتح. لن يزعجك أي تنبيه بعد اختيار «لاحقًا» لنفس الإصدار.")
+        SectionCard("إرجاع الإعدادات الافتراضية", "يرجّع كل شرائط المسجل وإعدادات التسجيل والكاميرا لأصلها") {
+            FxStore.resetAll(ctx)
+            StudioPresets.clearAll(vm.studioFx)
+            vm.studioFx.touch()
+            vm.studioTick++
+        }
         SectionCard("تواصل معنا") {
             val wa = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/201007923815"))
             try {

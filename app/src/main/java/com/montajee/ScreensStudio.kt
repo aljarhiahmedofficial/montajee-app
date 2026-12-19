@@ -55,7 +55,11 @@ fun StudioScreen(vm: AppVm) {
     var setup by remember { mutableStateOf(RecPrefs.load(ctx)) }
     fun updateSetup(s2: RecSetup) { setup = s2; RecPrefs.save(ctx, s2) }
     val haptic = LocalHapticFeedback.current
-    fun change(block: () -> Unit) { block(); fx.touch(); vm.studioTick++ }
+    fun change(block: () -> Unit) {
+        block(); fx.touch(); vm.studioTick++
+        // حفظ تلقائي بعد كل تغيير عشان الإعدادات تفضل زي ما هي بعد ما يقفل التطبيق
+        FxStore.save(ctx, fx)
+    }
     fun startRec() {
         Bus.studio.value = StudioUi.Idle
         StudioRecorder.start(ctx, StudioSettings(fx, 1f, setup))
@@ -359,7 +363,10 @@ fun FxAdvancedScreen(vm: AppVm) {
     val ctx = LocalContext.current
     val fx = vm.studioFx
     val tick = vm.studioTick
-    fun change(block: () -> Unit) { block(); fx.touch(); vm.studioTick++ }
+    fun change(block: () -> Unit) {
+        block(); fx.touch(); vm.studioTick++
+        FxStore.save(ctx, fx)
+    }
     val ps = rememberPState(vm.audio, { arrayOf(LiveFxProcessor(fx, true)) })
     Page("مؤثرات الغناء", { vm.pop() }) {
         AudioInput(vm)

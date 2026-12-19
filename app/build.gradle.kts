@@ -19,8 +19,8 @@ android {
         applicationId = "com.montajee"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "1.3"
+        versionCode = 30
+        versionName = "1.4"
         // نماذج ML Kit المدمجة بتيجي لكل معمارية، والتطبيق مش محتاج غير ARM (32 و64).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -68,6 +68,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
+    implementation("androidx.camera:camera-video:1.4.1")
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // Pure-Java LAME port: MP3 encoding without NDK. LGPL, licence text in Settings.

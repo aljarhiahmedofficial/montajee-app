@@ -38,6 +38,15 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -104,8 +113,10 @@ import kotlin.math.roundToInt
 class BlindCameraEngine(
     private val ctx: Context,
     private val owner: LifecycleOwner,
+    private val setup: CamSetup,
     private val onStatus: (String) -> Unit,
     private val onShot: (String, Uri?) -> Unit,
+    private val onRecording: (Boolean) -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val analysisExecutor = Executors.newSingleThreadExecutor()
@@ -115,11 +126,16 @@ class BlindCameraEngine(
 
     private var provider: ProcessCameraProvider? = null
     private var imageCapture: ImageCapture? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var camera: androidx.camera.core.Camera? = null
+    private var recording: Recording? = null
+    private var recordingStartedAt = 0L
+    private var videoTicker: Runnable? = null
     private var analysis: ImageAnalysis? = null
     private var preview: Preview? = null
     private var surfaceProvider: Preview.SurfaceProvider? = null
     private var started = false
-    private var front = true
+    private var front = setup.camera != "back"
     private var busy = false
     private var lastSpoken = ""
     private var lastSpokenAt = 0L
@@ -156,6 +172,7 @@ class BlindCameraEngine(
 
     fun stop() {
         started = false
+        stopVideo()
         stopListening()
         try { sensorManager?.unregisterListener(sensorListener) } catch (_: Throwable) { }
         try { provider?.unbindAll() } catch (_: Throwable) { }
@@ -176,16 +193,46 @@ class BlindCameraEngine(
                 val p = future.get()
                 provider = p
                 val pv = Preview.Builder().build().also { it.setSurfaceProvider(sp) }
-                val cap = ImageCapture.Builder()
+                val capB = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .build()
+                if (setup.photoW > 0 && setup.photoH > 0) {
+                    try { capB.setTargetResolution(Size(setup.photoW, setup.photoH)) } catch (_: Throwable) { }
+                }
+                val cap = capB.build()
                 val an = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setTargetResolution(Size(640, 480))
                     .build()
                 an.setAnalyzer(analysisExecutor) { proxy -> analyse(proxy) }
+                cap.flashMode = when (setup.flash) {
+                    "on" -> ImageCapture.FLASH_MODE_ON
+                    "off" -> ImageCapture.FLASH_MODE_OFF
+                    else -> ImageCapture.FLASH_MODE_AUTO
+                }
                 p.unbindAll()
-                p.bindToLifecycle(owner, selector(), pv, cap, an)
+                val video = if (setup.mode == "video") {
+                    val q = when {
+                        setup.videoW >= 3840 -> Quality.UHD
+                        setup.videoW >= 1920 -> Quality.FHD
+                        setup.videoW >= 1280 -> Quality.HD
+                        else -> Quality.SD
+                    }
+                    val rec = Recorder.Builder()
+                        .setQualitySelector(QualitySelector.from(q, FallbackStrategy.lowerQualityOrHigherThan(q)))
+                        .build()
+                    val vcb = VideoCapture.Builder(rec)
+                    if (setup.videoFps > 0) {
+                        try { vcb.setTargetFrameRate(android.util.Range(setup.videoFps, setup.videoFps)) } catch (_: Throwable) { }
+                    }
+                    vcb.build()
+                } else null
+                val cam = if (video != null) p.bindToLifecycle(owner, selector(), pv, video, an)
+                          else p.bindToLifecycle(owner, selector(), pv, cap, an)
+                videoCapture = video
+                camera = cam
+                if (setup.mode == "video" && setup.flash == "on") {
+                    try { cam.cameraControl.enableTorch(true) } catch (_: Throwable) { }
+                }
                 preview = pv
                 imageCapture = cap
                 analysis = an
@@ -199,7 +246,7 @@ class BlindCameraEngine(
     }
 
     private fun selector(): CameraSelector =
-        if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        if (setup.camera == "back") CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
 
     fun switchCamera() {
         front = !front
@@ -414,6 +461,7 @@ class BlindCameraEngine(
     // ---------- التصوير ----------
 
     fun capture() {
+        if (setup.mode == "video") { if (isRecording()) stopVideo() else startVideo(); return }
         val cap = imageCapture
         if (cap == null) {
             speak("الكاميرا لسه ما اشتغلتش. استنى لحظة وجرّب تاني.", flush = true)
@@ -452,6 +500,89 @@ class BlindCameraEngine(
     }
 
     /** يحفظ الصورة في معرض الصور داخل مجلد Montajee، ويرجّع اسم المكان للتأكيد. */
+    // ---------- الفيديو ----------
+
+    fun startVideo() {
+        val vc = videoCapture
+        if (vc == null) { speak("تصوير الفيديو مش جاهز. اقفل الشاشة وافتحها تاني.", flush = true); return }
+        if (recording != null) return
+        val name = "Montajee_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".mp4"
+        try {
+            val pending = if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Montajee")
+                }
+                vc.output.prepareRecording(
+                    ctx,
+                    MediaStoreOutputOptions.Builder(ctx.contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+                        .setContentValues(values).build()
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Montajee")
+                dir.mkdirs()
+                vc.output.prepareRecording(ctx, FileOutputOptions.Builder(File(dir, name)).build())
+            }
+            val canAudio = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            val ready = if (canAudio) pending.withAudioEnabled() else pending
+            recordingStartedAt = System.currentTimeMillis()
+            recording = ready.start(ContextCompat.getMainExecutor(ctx)) { event ->
+                when (event) {
+                    is VideoRecordEvent.Start -> {
+                        main.post { try { onRecording(true) } catch (_: Throwable) { } }
+                        speak("بدأ التصوير.", flush = true)
+                        startTicker()
+                    }
+                    is VideoRecordEvent.Finalize -> {
+                        stopTicker()
+                        recording = null
+                        main.post { try { onRecording(false) } catch (_: Throwable) { } }
+                        val secs = ((System.currentTimeMillis() - recordingStartedAt) / 1000).toInt()
+                        if (event.hasError()) {
+                            speak("التصوير وقف بمشكلة. جرّب تاني.", flush = true)
+                        } else {
+                            success()
+                            speak("اتحفظ الفيديو، مدته $secs ثانية، في مجلد منتاجي جوه الأفلام.", flush = true)
+                            onShot("Movies/Montajee/$name", null)
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        } catch (t: Throwable) {
+            CrashReporter.log(ctx, "blindCamera:video", t)
+            speak("تعذّر بدء تصوير الفيديو. جرّب تاني.", flush = true)
+        }
+    }
+
+    fun stopVideo() {
+        try { recording?.stop() } catch (_: Throwable) { }
+    }
+
+    fun isRecording(): Boolean = recording != null
+
+    private fun startTicker() {
+        stopTicker()
+        val r = object : Runnable {
+            override fun run() {
+                if (recording == null) return
+                val secs = ((System.currentTimeMillis() - recordingStartedAt) / 1000).toInt()
+                if (secs > 0) speak("$secs ثانية", flush = false)
+                main.postDelayed(this, 10_000)
+            }
+        }
+        videoTicker = r
+        main.postDelayed(r, 10_000)
+    }
+
+    private fun stopTicker() {
+        videoTicker?.let { main.removeCallbacks(it) }
+        videoTicker = null
+    }
+
     private fun saveToGallery(src: File, name: String): String {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
@@ -546,8 +677,12 @@ class BlindCameraEngine(
     private fun handleCommand(said: String) {
         val t = said.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
         when {
+            t.contains("قف") || t.contains("اوقف") || t.contains("خلص") || t.contains("انته") ->
+                if (setup.mode == "video" && recording != null) stopVideo() else Unit
             t.contains("صور") || t.contains("التقط") || t.contains("التقاط") || t.contains("خذ") || t.contains("التقطها") ->
                 capture()
+            t.contains("ابدأ") || t.contains("سجل") || t.contains("ابدا") ->
+                if (setup.mode == "video" && recording == null) startVideo() else Unit
             t.contains("خلفي") || t.contains("ورا") || t.contains("خلف") -> if (front) switchCamera()
             t.contains("امام") || t.contains("قدام") || t.contains("سيلفي") -> if (!front) switchCamera()
         }
@@ -618,38 +753,18 @@ class BlindSpeaker(ctx: Context) {
 }
 
 @Composable
-fun BlindCameraScreen(activity: ComponentActivity) {
-    val ctx = LocalContext.current
-    var granted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
-    }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        granted = res[Manifest.permission.CAMERA] == true ||
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-    }
-    // إذن المايك مطلوب للتصوير بالصوت بس؛ الكاميرا شغالة والدوس على الشاشة كافي من غيره.
-    LaunchedEffect(Unit) {
-        if (!granted || ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            ask.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
-        }
-    }
-
-    if (!granted) {
-        Page("كاميرا الكفيف", null) {
-            InfoCard("كاميرا الكفيف محتاجة إذن الكاميرا، وإذن المايك لو عايز تصور بصوتك. كل التحليل بيحصل على جهازك، ومفيش أي صورة بتترفع لأي مكان.")
-            PrimaryButton("السماح بالكاميرا") { ask.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) }
-        }
-        return
-    }
+fun BlindCameraLiveScreen(activity: ComponentActivity) {
     CameraSurface(activity)
 }
 
 @Composable
 private fun CameraSurface(activity: ComponentActivity) {
     val ctx = LocalContext.current
+    val setup = remember { CamPrefs.load(ctx) }
     var status by remember { mutableStateOf("جارٍ تشغيل الكاميرا") }
     var shotName by remember { mutableStateOf("") }
-    var frontCamera by remember { mutableStateOf(true) }
+    var frontCamera by remember { mutableStateOf(setup.camera != "back") }
+    var recording by remember { mutableStateOf(false) }
     val holder = remember { arrayOfNulls<BlindCameraEngine>(1) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -665,8 +780,10 @@ private fun CameraSurface(activity: ComponentActivity) {
                     val e = BlindCameraEngine(
                         ctx = ctx,
                         owner = activity,
+                        setup = setup,
                         onStatus = { msg -> status = msg },
                         onShot = { name, _ -> shotName = name },
+                        onRecording = { rec -> recording = rec },
                     )
                     holder[0] = e
                     e.start(surfaceProvider)
@@ -699,14 +816,18 @@ private fun CameraSurface(activity: ComponentActivity) {
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "دوس في أي مكان على الشاشة عشان تصور، أو قول «صور».",
+                    if (setup.mode == "video") "دوس في أي مكان عشان تبدأ أو توقف التصوير، أو قول «ابدأ» و«قف»."
+                    else "دوس في أي مكان على الشاشة عشان تصور، أو قول «صور».",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(10.dp),
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BigDarkButton("تصوير", Modifier.weight(1f)) { try { holder[0]?.capture() } catch (_: Throwable) { } }
+                    BigDarkButton(
+                        if (setup.mode == "video") (if (recording) "إيقاف التصوير" else "ابدأ التصوير") else "تصوير",
+                        Modifier.weight(1f),
+                    ) { try { holder[0]?.capture() } catch (_: Throwable) { } }
                     BigDarkButton(if (frontCamera) "الكاميرا الخلفية" else "الكاميرا الأمامية", Modifier.weight(1f)) {
                         frontCamera = !frontCamera
                         try { holder[0]?.switchCamera() } catch (_: Throwable) { }

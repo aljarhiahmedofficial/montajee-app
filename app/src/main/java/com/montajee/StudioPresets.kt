@@ -24,6 +24,9 @@ object StudioPresets {
         f.distOn = false; f.distDrive = 0.3f; f.distMix = 0.4f
     }
 
+    /** يرجّع كل المؤثرات لأصلها (زر الإعدادات الافتراضية). */
+    fun clearAll(f: StudioFx) { clear(f); f.touch() }
+
     /** إعداد «أداء القراء»: سلسلة مضبوطة لصوت التلاوة — قريب وواضح مع ريفيرب خفيف جدًا. */
     fun applyReciter(f: StudioFx) {
         clear(f)
