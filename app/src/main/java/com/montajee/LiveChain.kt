@@ -128,7 +128,13 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
     private var shiftOn = false; private var shiftRatio = 1.0; private var formant = 0f
     private var vocOn = false; private var vocMix = 0f; private var vocFreq = 130.0
     private var echoOn = false; private var echoSamples = 1; private var echoFb = 0f; private var echoMix = 0f; private var echoDuck = 0f
-    private var revOn = false; private var revFb = 0.8f; private var revDamp = 0.3f; private var revMix = 0f; private var preSamples = 1; private var revWidth = 0.5f
+    private var revOn = false; private var revFb = 0.8f; private var revDamp = 0.3f; private var revMix = 0f; private var preSamples = 1f; private var revWidth = 0.5f
+    private var revHpA = 0.03f; private var revLpA = 0.7f; private var deEssA = 0.4f; private var deEssAmt = 0f
+    private var preModPhase = 0.0; private var preModDepth = 0f
+    private val revHpLp = Array(channels) { 0f }
+    private val revLpZ = Array(channels) { 0f }
+    private val deEssLp = Array(channels) { 0f }
+    private val deEssEnv = Array(channels) { 0f }
     private var vibOn = false; private var vibRate = 5.0; private var vibDepth = 0.3f
     private var distOn = false; private var distDrive = 1f; private var distMix = 0f
     private var limiter = 1f
@@ -176,7 +182,13 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
         revOn = p.reverbOn; revFb = 0.7f + 0.28f * p.revRoom.coerceIn(0f, 1f)
         revDamp = 0.1f + 0.7f * p.revDamp.coerceIn(0f, 1f); revMix = p.revMix.coerceIn(0f, 1f)
         revWidth = p.revWidth.coerceIn(0f, 1f)
-        preSamples = (p.revPreDelayMs * sampleRate / 1000f).toInt().coerceIn(1, preBuf[0].size - 1)
+        preSamples = (p.revPreDelayMs * sampleRate / 1000f).coerceIn(1f, (preBuf[0].size - 3).toFloat())
+        revHpA = (1.0 - exp(-2.0 * PI * p.revHpHz.coerceIn(40f, 600f) / sampleRate)).toFloat()
+        revLpA = (1.0 - exp(-2.0 * PI * p.revLpHz.coerceIn(2000f, 16000f) / sampleRate)).toFloat()
+        deEssA = (1.0 - exp(-2.0 * PI * 4500.0 / sampleRate)).toFloat()
+        deEssAmt = p.revDeEss.coerceIn(0f, 1f)
+        // موديوليشن خفيف على البري ديلاي بيمنع الرنين المعدني بتاع الـcomb filters.
+        preModDepth = (0.00035f * sampleRate).coerceAtLeast(0.5f)
         vibOn = p.vibratoOn; vibRate = p.vibRateHz.coerceIn(0.2f, 10f).toDouble()
         vibDepth = p.vibDepth.coerceIn(0f, 1f)
         distOn = p.distOn; distDrive = 1f + p.distDrive.coerceIn(0f, 1f) * 24f; distMix = p.distMix.coerceIn(0f, 1f)
@@ -311,15 +323,35 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
                 // ريفيرب
                 if (revOn) {
                     val pre = preBuf[c]
-                    val pd = pre[(preW + pre.size - preSamples) % pre.size]
+                    val dpos = preW - (preSamples + preModDepth * sin(preModPhase).toFloat())
+                    val fd = kotlin.math.floor(dpos.toDouble())
+                    var i0 = fd.toInt() % pre.size
+                    if (i0 < 0) i0 += pre.size
+                    val i1 = (i0 + 1) % pre.size
+                    val frac = (dpos - fd).toFloat()
+                    val pd = pre[i0] * (1f - frac) + pre[i1] * frac
                     pre[preW] = x
                     val inp = pd * 0.015f
                     var acc = 0f
                     for (k in 0 until 8) acc += combs[c][k].p(inp, revFb, revDamp)
                     for (k in 0 until 4) acc = aps[c][k].p(acc)
-                    val wet = acc * revMix * 3f
+                    var wet = acc
+                    // هاي باس على مسار الصدى: بيشيل الطنّة والترددات الواطية اللي بتخلي الصوت بعيد.
+                    revHpLp[c] += revHpA * (wet - revHpLp[c])
+                    wet -= revHpLp[c]
+                    // لو باس عشان الذيل ما يبقاش حاد ولا معدني.
+                    revLpZ[c] += revLpA * (wet - revLpZ[c])
+                    wet = revLpZ[c]
+                    // دي-إسر: بيقلل حروف السين والشين في الذيل بس.
+                    if (deEssAmt > 0f) {
+                        deEssLp[c] += deEssA * (wet - deEssLp[c])
+                        val sib = abs(wet - deEssLp[c])
+                        deEssEnv[c] = if (sib > deEssEnv[c]) sib else deEssEnv[c] * 0.9994f
+                        wet *= 1f / (1f + deEssAmt * deEssEnv[c] * 8f)
+                    }
                     val w = if (c == 0) 1f - revWidth * 0.3f else 1f + revWidth * 0.3f
-                    x += wet * w
+                    // Dry ثابت دايمًا، والـWet بس هو اللي بيتغير مع شريط القوة.
+                    x += wet * revMix * 1.35f * w
                 }
 
                 // فيبريتو
@@ -351,7 +383,11 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
             }
             // تقدم المؤشرات المشتركة
             if (echoOn) echoW = (echoW + 1) % maxDelay
-            if (revOn) preW = (preW + 1) % preBuf[0].size
+            if (revOn) {
+                preW = (preW + 1) % preBuf[0].size
+                preModPhase += 2.0 * PI * 0.6 / sampleRate
+                if (preModPhase > 2.0 * PI) preModPhase -= 2.0 * PI
+            }
             if (vibOn) {
                 vibW = (vibW + 1) % vibBuf[0].size
                 vibPhase += 2.0 * PI * vibRate / sampleRate

@@ -92,7 +92,7 @@ fun StudioScreen(vm: AppVm) {
                 preset = StudioPresets.all.first { it.name == "أداء القراء" }
                 change { StudioPresets.applyReciter(fx) }
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                announce = "اتفعّل أداء القراء على التسجيل الجاري."
+                announce = "اتفعّل مؤثر القراء. حرّك شريط قوة مؤثر القراء من 0 لـ100."
             }
             if (announce.isNotEmpty()) InfoCard(announce)
             SectionTitle("تعديل المؤثرات أثناء التسجيل")
@@ -134,7 +134,7 @@ fun StudioScreen(vm: AppVm) {
                     change { StudioPresets.applyReciter(fx) }
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     Bus.studio.value = StudioUi.Idle
-                    announce = "اتفعّل أداء القراء: تنظيف ضوضاء وتوازن ترددات وكومبريسور لطيف وريفيرب خفيف جدًا، وكل الإعدادات التانية اتوقفت."
+                    announce = "اتفعّل مؤثر القراء: تنظيف ضوضاء وتوازن ترددات وكومبريسور لطيف، وبعده شريط قوة مؤثر القراء من 0 لـ100. الصوت قريب والصدى هو اللي بيتغير."
                 }
                 if (announce.isNotEmpty()) InfoCard(announce)
                 ChoiceGroup("إعداد جاهز", StudioPresets.all, preset, { "${it.name}، ${it.hint}" }) { p -> preset = p; change { p.apply(fx) } }
@@ -246,6 +246,21 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
         LabeledSlider("التكرار", fx.echoFeedback, 0f..0.85f, 0.05f, ::pct) { v -> onChange { fx.echoFeedback = v } }
         LabeledSlider("شدة الإيكو", fx.echoMix, 0f..1f, 0.05f, ::pct) { v -> onChange { fx.echoMix = v } }
         LabeledSlider("كتم الإيكو وقت الكلام", fx.echoDuck, 0f..1f, 0.05f, ::pct) { v -> onChange { fx.echoDuck = v } }
+    }
+
+    SectionTitle("مؤثر القراء")
+    InfoCard("شريط واحد بس: 0 صوت جاف نضيف، 50 توازن احترافي، 100 صدى مسجد واسع والصوت لسه قريب ومفهوم. الصوت الجاف ثابت والصدى هو اللي بيتغير.")
+    SwitchRow("تفعيل مؤثر القراء", fx.readerOn) { v ->
+        onChange { fx.readerOn = v; if (v) StudioPresets.applyReaderStrength(fx) }
+    }
+    if (fx.readerOn) {
+        LabeledSlider("قوة مؤثر القراء", fx.readerStrength, 0f..100f, 1f, { it.toInt().toString() }) { v ->
+            onChange { fx.readerStrength = v; StudioPresets.applyReaderStrength(fx) }
+        }
+        InfoCard(if (fx.readerHall == 0) "النمط الحالي: مسجد، ذيل طويل واسع." else "النمط الحالي: استوديو، ذيل قصير نضيف.")
+        SecondaryButton(if (fx.readerHall == 0) "تحويل إلى نمط الاستوديو" else "تحويل إلى نمط المسجد") {
+            onChange { fx.readerHall = if (fx.readerHall == 0) 1 else 0; StudioPresets.applyReaderStrength(fx) }
+        }
     }
 
     SectionTitle("الريفيرب")

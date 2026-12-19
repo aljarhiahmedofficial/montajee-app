@@ -1,0 +1,739 @@
+package com.montajee
+
+import android.Manifest
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.ImageFormat
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.Image
+import android.media.MediaActionSound
+import android.media.MediaScannerConnection
+import android.media.ToneGenerator
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.MediaStore
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Size
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.roundToInt
+
+/**
+ * كاميرا الكفيف: توجيه صوتي كامل بدون شاشة.
+ *
+ * كل الحساب بيحصل على الجهاز: كشف الوش وكشف النص من ML Kit بنماذج مدمجة (بدون إنترنت وبدون مفاتيح)،
+ * والكلام بالعربي عبر محرك الصوت الموجود على الجهاز. مفيش أي رفع لأي صورة أو صوت لأي سيرفر.
+ */
+@OptIn(ExperimentalGetImage::class)
+class BlindCameraEngine(
+    private val ctx: Context,
+    private val owner: LifecycleOwner,
+    private val onStatus: (String) -> Unit,
+    private val onShot: (String, Uri?) -> Unit,
+) {
+    private val main = Handler(Looper.getMainLooper())
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private val speaker = BlindSpeaker(ctx)
+    private val tone = try { ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 70) } catch (_: Throwable) { null }
+    private val shutter = try { MediaActionSound() } catch (_: Throwable) { null }
+
+    private var provider: ProcessCameraProvider? = null
+    private var imageCapture: ImageCapture? = null
+    private var analysis: ImageAnalysis? = null
+    private var preview: Preview? = null
+    private var surfaceProvider: Preview.SurfaceProvider? = null
+    private var started = false
+    private var front = true
+    private var busy = false
+    private var lastSpoken = ""
+    private var lastSpokenAt = 0L
+    private var lastCentered = false
+    private var lastTextAt = 0L
+    private var textSeen = false
+    private var stt: SpeechRecognizer? = null
+    private var listening = false
+    private var sttRestarts = 0
+    private var speakUntil = 0L
+
+    private val faceDetector = FaceDetection.getClient(
+        FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
+            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_NONE)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+            .setMinFaceSize(0.06f)
+            .build()
+    )
+    private val latinText: TextRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+    // ---------- دورة الحياة ----------
+
+    fun start(sp: Preview.SurfaceProvider) {
+        if (started) return
+        started = true
+        surfaceProvider = sp
+        speak("كاميرا الكفيف. وجّه الموبايل ناحية اللي عايز تصوره. هقولك تتحرك فين. تقدر تقول صور، أو تدوس في أي مكان على الشاشة.", flush = true)
+        startSensors()
+        startListening()
+        bindCamera()
+    }
+
+    fun stop() {
+        started = false
+        stopListening()
+        try { sensorManager?.unregisterListener(sensorListener) } catch (_: Throwable) { }
+        try { provider?.unbindAll() } catch (_: Throwable) { }
+        try { analysis?.clearAnalyzer() } catch (_: Throwable) { }
+        analysisExecutor.shutdownNow()
+        try { speaker.close() } catch (_: Throwable) { }
+        try { tone?.release() } catch (_: Throwable) { }
+        try { shutter?.release() } catch (_: Throwable) { }
+        try { faceDetector.close() } catch (_: Throwable) { }
+        try { latinText.close() } catch (_: Throwable) { }
+    }
+
+    private fun bindCamera() {
+        val sp = surfaceProvider ?: return
+        val future = ProcessCameraProvider.getInstance(ctx)
+        future.addListener({
+            try {
+                val p = future.get()
+                provider = p
+                val pv = Preview.Builder().build().also { it.setSurfaceProvider(sp) }
+                val cap = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .build()
+                val an = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setTargetResolution(Size(640, 480))
+                    .build()
+                an.setAnalyzer(analysisExecutor) { proxy -> analyse(proxy) }
+                p.unbindAll()
+                p.bindToLifecycle(owner, selector(), pv, cap, an)
+                preview = pv
+                imageCapture = cap
+                analysis = an
+                status(if (front) "الكاميرا الأمامية شغالة" else "الكاميرا الخلفية شغالة")
+            } catch (t: Throwable) {
+                CrashReporter.log(ctx, "blindCamera:bind", t)
+                speak("مش قادر أشغّل الكاميرا. اقفل الشاشة وافتحها تاني، أو أعد تشغيل التطبيق.", flush = true)
+                status("تعذّر تشغيل الكاميرا")
+            }
+        }, ContextCompat.getMainExecutor(ctx))
+    }
+
+    private fun selector(): CameraSelector =
+        if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+
+    fun switchCamera() {
+        front = !front
+        speak(if (front) "الكاميرا الأمامية" else "الكاميرا الخلفية", flush = true)
+        status(if (front) "الكاميرا الأمامية" else "الكاميرا الخلفية")
+        bindCamera()
+    }
+
+    // ---------- الكلام ----------
+
+    private fun speak(text: String, flush: Boolean = false) {
+        if (text.isBlank()) return
+        speakUntil = System.currentTimeMillis() + 900L + text.length * 70L
+        if (flush) stopListening()
+        speaker.say(text, flush)
+        status(text)
+    }
+
+    private fun status(text: String) {
+        main.post { try { onStatus(text) } catch (_: Throwable) { } }
+    }
+
+    /** يقول التوجيه مرة واحدة، ومش بيكرره إلا لو الرسالة اتغيرت أو عدّت فترة. */
+    private fun guide(text: String) {
+        val now = System.currentTimeMillis()
+        if (text == lastSpoken && now - lastSpokenAt < 4000) return
+        lastSpoken = text
+        lastSpokenAt = now
+        speak(text, flush = true)
+    }
+
+    // ---------- التحليل ----------
+
+    private fun analyse(proxy: ImageProxy) {
+        val media: Image? = proxy.image
+        if (media == null || media.format != ImageFormat.YUV_420_888) {
+            try { proxy.close() } catch (_: Throwable) { }
+            return
+        }
+        val rotation = proxy.imageInfo.rotationDegrees
+        val uprightW = if (rotation % 180 == 0) proxy.width else proxy.height
+        val uprightH = if (rotation % 180 == 0) proxy.height else proxy.width
+        val luma = averageLuma(media)
+        val edges = edgeRatio(media)
+        val img = try { InputImage.fromMediaImage(media, rotation) } catch (t: Throwable) {
+            CrashReporter.log(ctx, "blindCamera:input", t)
+            try { proxy.close() } catch (_: Throwable) { }
+            return
+        }
+        faceDetector.process(img)
+            .addOnSuccessListener { faces -> onFaces(faces, uprightW, uprightH, luma, edges) }
+            .addOnFailureListener { e -> CrashReporter.log(ctx, "blindCamera:face", e) }
+            .addOnCompleteListener {
+                val due = System.currentTimeMillis() - lastTextAt > 2500
+                if (!due) {
+                    try { proxy.close() } catch (_: Throwable) { }
+                } else {
+                    lastTextAt = System.currentTimeMillis()
+                    latinText.process(img)
+                        .addOnSuccessListener { res -> onText(res.text.orEmpty()) }
+                        .addOnFailureListener { e -> CrashReporter.log(ctx, "blindCamera:text", e) }
+                        .addOnCompleteListener { try { proxy.close() } catch (_: Throwable) { } }
+                }
+            }
+    }
+
+    private fun averageLuma(media: Image): Int = try {
+        val plane = media.planes[0]
+        val buf = plane.buffer
+        var sum = 0L
+        var n = 0
+        var i = 0
+        val step = 24
+        while (i < buf.limit()) {
+            sum += (buf.get(i).toInt() and 0xff)
+            n++
+            i += step
+        }
+        if (n == 0) 0 else (sum / n).toInt()
+    } catch (_: Throwable) { 0 }
+
+    private fun onText(text: String) {
+        val clean = text.trim()
+        if (clean.length < 3) return
+        if (System.currentTimeMillis() - lastSpokenAt < 2200) return
+        if (textSeen && System.currentTimeMillis() - lastSpokenAt < 6000) return
+        textSeen = true
+        guide("فيه كلام قدامك. قرّب الموبايل من الورقة أو اللافتة شوية عشان الكلام يبان.")
+    }
+
+    /** نسبة الحواف القوية في الصورة: بتفرّق بين ورقة/لافتة فيها كتابة وبين مشهد عادي. */
+    private fun edgeRatio(media: Image): Float = try {
+        val buf = media.planes[0].buffer
+        val stride = 24
+        var strong = 0
+        var n = 0
+        var prev = -1
+        var i = 0
+        while (i < buf.limit()) {
+            val v = buf.get(i).toInt() and 0xff
+            if (prev >= 0) {
+                if (abs(v - prev) > 26) strong++
+                n++
+            }
+            prev = v
+            i += stride
+        }
+        if (n == 0) 0f else strong.toFloat() / n
+    } catch (_: Throwable) { 0f }
+
+    private fun onFaces(faces: List<Face>, w: Int, h: Int, luma: Int, edges: Float) {
+        if (busy) return
+        if (faces.isEmpty()) {
+            lastCentered = false
+            if (luma in 1..44) guide("الإضاءة ضعيفة. دوّر ناحية نور.")
+            else if (edges > 0.30f && luma > 70) guide("شكل قدامك ورقة أو لافتة فيها كتابة. قرّب الموبايل منها.")
+            else guide("مفيش وش قدامي. خلّي الكاميرا في مستوى وشك.")
+            return
+        }
+        val face = faces.maxByOrNull { it.boundingBox.width().toLong() * it.boundingBox.height() } ?: return
+        val box = face.boundingBox
+        val fx = box.centerX().toFloat() / w.toFloat()
+        val fy = box.centerY().toFloat() / h.toFloat()
+        val fh = box.height().toFloat() / h.toFloat()
+        val dx = fx - 0.5f
+        val dy = fy - 0.5f
+        val eulerY = face.headEulerAngleY
+        val eulerZ = face.headEulerAngleZ
+
+        if (abs(eulerY) > 22f) {
+            guide(if (eulerY > 0) "لف وشك ناحية الكاميرا، انت مايل بعيد عنها." else "لف وشك ناحية الكاميرا، انت مايل بعيد عنها.")
+            lastCentered = false
+            return
+        }
+        if (abs(eulerZ) > 14f) {
+            guide(if (eulerZ > 0) "عدّل راسك شوية، خليها مفرودة." else "عدّل راسك شوية، خليها مفرودة.")
+            lastCentered = false
+            return
+        }
+        if (fh < 0.20f) {
+            guide("قرّب الموبايل شوية من وشك.")
+            lastCentered = false
+            return
+        }
+        if (fh > 0.72f) {
+            guide("ابعد الموبايل شوية عن وشك.")
+            lastCentered = false
+            return
+        }
+        if (abs(dx) > 0.13f) {
+            // الوش اللي بيبان على شمال الكادر معناه إن الشخص واقف على يمينه، فالتصحيح لشماله هو.
+            guide(if (dx < 0) "تحرك شمال شوية." else "تحرك يمين شوية.")
+            lastCentered = false
+            return
+        }
+        if (abs(dy) > 0.15f) {
+            guide(if (dy < 0) "ارفع الموبايل لفوق شوية." else "نزّل الموبايل لتحت شوية.")
+            lastCentered = false
+            return
+        }
+        if (!lastCentered) {
+            lastCentered = true
+            success()
+            speak("تمام، ثابت كده. دوس في أي مكان أو قول صور.", flush = true)
+            return
+        }
+    }
+
+    private fun success() {
+        try { tone?.startTone(ToneGenerator.TONE_PROP_ACK, 220) } catch (_: Throwable) { }
+        try {
+            val v = ctx.getSystemService(Vibrator::class.java)
+            if (Build.VERSION.SDK_INT >= 26) v?.vibrate(VibrationEffect.createOneShot(140, VibrationEffect.DEFAULT_AMPLITUDE))
+            else @Suppress("DEPRECATION") v?.vibrate(140)
+        } catch (_: Throwable) { }
+    }
+
+    // ---------- الأفق ----------
+
+    private var sensorManager: SensorManager? = null
+    private var accel: Sensor? = null
+    private val sensorListener = object : SensorEventListener {
+        private var lastTiltAt = 0L
+        override fun onSensorChanged(e: SensorEvent) {
+            try {
+                val x = e.values[0]
+                val y = e.values[1]
+                val z = e.values[2]
+                val now = System.currentTimeMillis()
+                if (now - lastTiltAt < 3000) return
+                if (z > 4.5f) { lastTiltAt = now; guide("الموبايل مايل على جنبه. ارفعه قدامك."); return }
+                val roll = Math.toDegrees(atan2(x.toDouble(), y.toDouble())).toFloat()
+                if (abs(roll) > 9f) {
+                    lastTiltAt = now
+                    guide(if (roll > 0) "ميل بسيط يمين. عدّل الموبايل." else "ميل بسيط شمال. عدّل الموبايل.")
+                }
+            } catch (_: Throwable) { }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) { }
+    }
+
+    private fun startSensors() {
+        try {
+            val sm = ctx.getSystemService(SensorManager::class.java)
+            sensorManager = sm
+            accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            accel?.let { sm?.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        } catch (t: Throwable) { CrashReporter.log(ctx, "blindCamera:sensor", t) }
+    }
+
+    // ---------- التصوير ----------
+
+    fun capture() {
+        val cap = imageCapture
+        if (cap == null) {
+            speak("الكاميرا لسه ما اشتغلتش. استنى لحظة وجرّب تاني.", flush = true)
+            return
+        }
+        if (busy) return
+        busy = true
+        try { shutter?.play(MediaActionSound.SHUTTER_CLICK) } catch (_: Throwable) { }
+        speak("لحظة…", flush = true)
+        val name = "Montajee_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
+        val dir = File(ctx.cacheDir, "shots").apply { mkdirs() }
+        val tmp = File(dir, name)
+        val options = ImageCapture.OutputFileOptions.Builder(tmp).build()
+        cap.takePicture(options, ContextCompat.getMainExecutor(ctx), object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(results: ImageCapture.OutputFileResults) {
+                busy = false
+                try {
+                    val saved = saveToGallery(tmp, name)
+                    try { tmp.delete() } catch (_: Throwable) { }
+                    success()
+                    speak("اتصورت. الصورة اتحفظت في معرض الصور، مجلد منتاجي.", flush = true)
+                    lastSpoken = ""
+                    onShot(saved, null)
+                } catch (t: Throwable) {
+                    CrashReporter.log(ctx, "blindCamera:save", t)
+                    speak("الصورة اتصورت بس مش اتخزنت في المعرض. جرّب تاني.", flush = true)
+                }
+            }
+
+            override fun onError(e: ImageCaptureException) {
+                busy = false
+                CrashReporter.log(ctx, "blindCamera:capture", e)
+                speak("التصوير ماحصلش. جرّب تاني.", flush = true)
+            }
+        })
+    }
+
+    /** يحفظ الصورة في معرض الصور داخل مجلد Montajee، ويرجّع اسم المكان للتأكيد. */
+    private fun saveToGallery(src: File, name: String): String {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Montajee")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: error("insert failed")
+            ctx.contentResolver.openOutputStream(uri).use { out ->
+                src.inputStream().use { it.copyTo(out!!) }
+            }
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            ctx.contentResolver.update(uri, values, null, null)
+            return "Pictures/Montajee/$name"
+        }
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Montajee")
+        dir.mkdirs()
+        val dst = File(dir, name)
+        FileOutputStream(dst).use { out -> src.inputStream().use { it.copyTo(out) } }
+        MediaScannerConnection.scanFile(ctx, arrayOf(dst.absolutePath), arrayOf("image/jpeg"), null)
+        return "Pictures/Montajee/$name"
+    }
+
+    // ---------- التصوير بالصوت ----------
+
+    private fun startListening() {
+        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+            status("التعرّف الصوتي مش متاح على الجهاز. دوس في أي مكان على الشاشة عشان تصور.")
+            return
+        }
+        main.post {
+            try {
+                if (stt == null) {
+                    stt = SpeechRecognizer.createSpeechRecognizer(ctx).also { r ->
+                        r.setRecognitionListener(object : RecognitionListener {
+                            override fun onReadyForSpeech(params: android.os.Bundle?) { }
+                            override fun onBeginningOfSpeech() { }
+                            override fun onRmsChanged(rmsdB: Float) { }
+                            override fun onBufferReceived(buffer: ByteArray?) { }
+                            override fun onEndOfSpeech() { }
+                            override fun onError(error: Int) {
+                                listening = false
+                                // أخطاء الوقت والضجيج عادية: نعيد الاستماع بهدوء بدل ما نزعّج المستخدم.
+                                if (started && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                    if (sttRestarts < 400) { sttRestarts++; main.postDelayed({ startListening() }, 900) }
+                                }
+                            }
+
+                            override fun onResults(results: android.os.Bundle?) {
+                                listening = false
+                                val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
+                                val said = list.joinToString(" ").trim()
+                                if (said.isNotEmpty()) handleCommand(said)
+                                if (started) main.postDelayed({ startListening() }, 700)
+                            }
+
+                            override fun onPartialResults(partialResults: android.os.Bundle?) { }
+                            override fun onEvent(eventType: Int, params: android.os.Bundle?) { }
+                        })
+                    }
+                }
+                if (System.currentTimeMillis() < speakUntil) {
+                    main.postDelayed({ if (started) startListening() }, 700)
+                    return@post
+                }
+                val intent = android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                }
+                stt?.startListening(intent)
+                listening = true
+            } catch (t: Throwable) {
+                CrashReporter.log(ctx, "blindCamera:stt", t)
+                listening = false
+            }
+        }
+    }
+
+    private fun stopListening() {
+        main.post {
+            try { if (listening) stt?.cancel() } catch (_: Throwable) { }
+            listening = false
+        }
+    }
+
+    private fun handleCommand(said: String) {
+        val t = said.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+        when {
+            t.contains("صور") || t.contains("التقط") || t.contains("التقاط") || t.contains("خذ") || t.contains("التقطها") ->
+                capture()
+            t.contains("خلفي") || t.contains("ورا") || t.contains("خلف") -> if (front) switchCamera()
+            t.contains("امام") || t.contains("قدام") || t.contains("سيلفي") -> if (!front) switchCamera()
+        }
+    }
+}
+
+/** كلام عربي بسيط فوق محرك الصوت الموجود على الجهاز، مع طابور ومستمع لايقاف/استكمال التعرّف. */
+class BlindSpeaker(ctx: Context) {
+    private var tts: TextToSpeech? = null
+    @Volatile private var ready = false
+    @Volatile var arabic = true
+        private set
+    private val queued = ArrayList<String>()
+
+    init {
+        try {
+            tts = TextToSpeech(ctx.applicationContext) { state ->
+                try {
+                    if (state == TextToSpeech.SUCCESS) {
+                        val t = tts
+                        if (t != null) {
+                            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String?) { }
+                                override fun onDone(utteranceId: String?) { }
+                                @Deprecated("Deprecated in Java")
+                                override fun onError(utteranceId: String?) { }
+                            })
+                            var r = t.setLanguage(Locale("ar", "EG"))
+                            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                r = t.setLanguage(Locale("ar"))
+                                if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) arabic = false
+                            }
+                            t.setSpeechRate(0.95f)
+                            t.setPitch(1.0f)
+                            ready = true
+                            synchronized(queued) {
+                                val copy = ArrayList(queued)
+                                queued.clear()
+                                copy.forEach { say(it, false) }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) { }
+            }
+        } catch (_: Throwable) {
+            ready = false
+        }
+    }
+
+    fun say(text: String, flush: Boolean) {
+        try {
+            val t = tts
+            if (!ready || t == null) {
+                // الكلام اللي بيتقال قبل ما المحرك يجهز بيتخزن ويتقال أول ما يجهز.
+                synchronized(queued) { if (queued.size < 4) queued.add(text) }
+                return
+            }
+            t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "m" + System.nanoTime())
+        } catch (_: Throwable) { }
+    }
+
+    fun close() {
+        try { tts?.stop() } catch (_: Throwable) { }
+        try { tts?.shutdown() } catch (_: Throwable) { }
+        tts = null
+        ready = false
+    }
+}
+
+@Composable
+fun BlindCameraScreen(activity: ComponentActivity) {
+    val ctx = LocalContext.current
+    var granted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        granted = res[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
+    // إذن المايك مطلوب للتصوير بالصوت بس؛ الكاميرا شغالة والدوس على الشاشة كافي من غيره.
+    LaunchedEffect(Unit) {
+        if (!granted || ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            ask.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        }
+    }
+
+    if (!granted) {
+        Page("كاميرا الكفيف", null) {
+            InfoCard("كاميرا الكفيف محتاجة إذن الكاميرا، وإذن المايك لو عايز تصور بصوتك. كل التحليل بيحصل على جهازك، ومفيش أي صورة بتترفع لأي مكان.")
+            PrimaryButton("السماح بالكاميرا") { ask.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) }
+        }
+        return
+    }
+    CameraSurface(activity)
+}
+
+@Composable
+private fun CameraSurface(activity: ComponentActivity) {
+    val ctx = LocalContext.current
+    var status by remember { mutableStateOf("جارٍ تشغيل الكاميرا") }
+    var shotName by remember { mutableStateOf("") }
+    var frontCamera by remember { mutableStateOf(true) }
+    val holder = remember { arrayOfNulls<BlindCameraEngine>(1) }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize().clickable {
+                try { holder[0]?.capture() } catch (_: Throwable) { }
+            },
+            factory = { c ->
+                PreviewView(c).apply {
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    contentDescription = "شاشة الكاميرا. دوس في أي مكان لالتقاط صورة، أو قول: صور."
+                    val e = BlindCameraEngine(
+                        ctx = ctx,
+                        owner = activity,
+                        onStatus = { msg -> status = msg },
+                        onShot = { name, _ -> shotName = name },
+                    )
+                    holder[0] = e
+                    e.start(surfaceProvider)
+                }
+            },
+            onRelease = { },
+        )
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xCC000000)).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    "كاميرا الكفيف",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Text(
+                    status,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (shotName.isNotEmpty()) {
+                    Text("آخر صورة: $shotName", style = MaterialTheme.typography.bodySmall, color = Color(0xFFB9E4C9))
+                }
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "دوس في أي مكان على الشاشة عشان تصور، أو قول «صور».",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(10.dp),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BigDarkButton("تصوير", Modifier.weight(1f)) { try { holder[0]?.capture() } catch (_: Throwable) { } }
+                    BigDarkButton(if (frontCamera) "الكاميرا الخلفية" else "الكاميرا الأمامية", Modifier.weight(1f)) {
+                        frontCamera = !frontCamera
+                        try { holder[0]?.switchCamera() } catch (_: Throwable) { }
+                    }
+                }
+                BigDarkButton("رجوع", Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    activity.onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { try { holder[0]?.stop() } catch (_: Throwable) { } }
+    }
+}
+
+@Composable
+private fun BigDarkButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xE6141A22))
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.titleMedium, color = Color.White, textAlign = TextAlign.Center)
+    }
+}

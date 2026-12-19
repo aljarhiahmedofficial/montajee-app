@@ -18,6 +18,8 @@ object StudioPresets {
         f.vocoderOn = false; f.vocoderNote = 0f; f.vocoderMix = 0.8f; f.vocoderBright = 0.5f
         f.echoOn = false; f.echoMs = 320f; f.echoFeedback = 0.35f; f.echoMix = 0.3f; f.echoDuck = 0f
         f.reverbOn = false; f.revRoom = 0.55f; f.revDamp = 0.45f; f.revPreDelayMs = 20f; f.revWidth = 0.7f; f.revMix = 0.25f
+        f.revHpHz = 120f; f.revLpHz = 12000f; f.revDeEss = 0f
+        f.readerOn = false; f.readerStrength = 50f; f.readerHall = 0
         f.vibratoOn = false; f.vibRateHz = 5f; f.vibDepth = 0.3f
         f.distOn = false; f.distDrive = 0.3f; f.distMix = 0.4f
     }
@@ -34,13 +36,35 @@ object StudioPresets {
         f.eq[5] = 2f; f.eq[6] = 2f; f.eq[7] = 1f
         f.compOn = true; f.compThreshold = -22f; f.compRatio = 2.5f
         f.compAttackMs = 12f; f.compReleaseMs = 180f; f.compMakeupDb = 3f; f.compMix = 1f
-        f.reverbOn = true
-        f.revRoom = 0.68f          // ذيل ~2.5 ثانية (القاعة كبيرة والصدى طويل ودافي)
-        f.revDamp = 0.6f
-        f.revPreDelayMs = 35f
-        f.revWidth = 0.8f
-        f.revMix = 0.32f
+        // الريفيرب هنا بيتظبط من شريط «قوة مؤثر القراء» الوحيد: Dry ثابت، والـWet بس هو اللي بيتغير،
+        // مع هاي باس 220 هرتز ولو باس 8 كيلو ودي-إسر على مسار الصدى عشان ما يبقاش فيه طنّة ولا رنين.
+        f.readerOn = true
+        f.readerStrength = 50f
+        f.revHpHz = 220f
+        f.revLpHz = 8000f
+        applyReaderStrength(f)
         f.outputGainDb = 0f
+        f.touch()
+    }
+
+    /**
+     * الشريط الوحيد لمؤثر القراء: 0 = صوت جاف نضيف، 50 = توازن احترافي، 100 = صدى مسجد واسع
+     * والصوت لسه مفهوم. الزيادة بتزوّد الـWet وزمن الذيل والبري ديلاي مع بعض، والـDry ثابت.
+     */
+    fun applyReaderStrength(f: StudioFx) {
+        val s = f.readerStrength.coerceIn(0f, 100f) / 100f
+        val mosque = f.readerHall == 0
+        val curve = Math.pow(s.toDouble(), 1.35).toFloat()
+        f.readerOn = true
+        f.reverbOn = s > 0.02f
+        f.revMix = (if (mosque) 0.34f else 0.24f) * curve
+        f.revRoom = if (mosque) 0.45f + 0.43f * s else 0.30f + 0.25f * s
+        f.revDamp = if (mosque) 0.55f else 0.38f
+        f.revPreDelayMs = 15f + 10f * s
+        f.revWidth = if (mosque) 0.85f else 0.55f
+        f.revDeEss = 0.35f + 0.25f * s
+        f.revHpHz = 220f
+        f.revLpHz = 8000f
         f.touch()
     }
 

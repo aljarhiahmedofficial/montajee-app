@@ -76,6 +76,17 @@ class StudioFx {
     var revPreDelayMs by mutableStateOf(20f)
     var revWidth by mutableStateOf(0.7f)
     var revMix by mutableStateOf(0.25f)
+    /** فلترة مسار الصدى: تحت 220 هرتز وفوق 8 كيلو بيتشالوا، وده اللي بيمنع الطنّة والرنين. */
+    var revHpHz by mutableStateOf(120f)
+    var revLpHz by mutableStateOf(12000f)
+    /** دي-إسر خفيف على مسار الصدى بس، عشان حروف السين والشين ما تطنّش في الذيل. */
+    var revDeEss by mutableStateOf(0f)
+
+    // مؤثر القراء: شريط واحد بس («قوة مؤثر القراء») بيحرّك الـWet وزمن الذيل والبري ديلاي مع بعض.
+    var readerOn by mutableStateOf(false)
+    var readerStrength by mutableStateOf(50f)
+    /** 0 = مسجد (ذيل طويل واسع)، 1 = استوديو (ذيل قصير نضيف). */
+    var readerHall by mutableStateOf(0)
 
     // فيبريتو
     var vibratoOn by mutableStateOf(false)
@@ -109,6 +120,8 @@ class StudioFx {
         d.echoOn = echoOn; d.echoMs = echoMs; d.echoFeedback = echoFeedback; d.echoMix = echoMix; d.echoDuck = echoDuck
         d.reverbOn = reverbOn; d.revRoom = revRoom; d.revDamp = revDamp
         d.revPreDelayMs = revPreDelayMs; d.revWidth = revWidth; d.revMix = revMix
+        d.revHpHz = revHpHz; d.revLpHz = revLpHz; d.revDeEss = revDeEss
+        d.readerOn = readerOn; d.readerStrength = readerStrength; d.readerHall = readerHall
         d.vibratoOn = vibratoOn; d.vibRateHz = vibRateHz; d.vibDepth = vibDepth
         d.distOn = distOn; d.distDrive = distDrive; d.distMix = distMix
         d.outputGainDb = outputGainDb
@@ -123,7 +136,7 @@ class StudioFx {
     fun tailMs(): Long {
         var t = 0L
         if (echoOn && echoMix > 0.01f) t = maxOf(t, (echoMs * 6).toLong().coerceAtMost(4000L))
-        if (reverbOn && revMix > 0.01f) t = maxOf(t, 2500L)
+        if (reverbOn && revMix > 0.01f) t = maxOf(t, (800f + revRoom.coerceIn(0f, 1f) * 4500f).toLong())
         return t
     }
 
@@ -141,6 +154,7 @@ class StudioFx {
         if (reverbOn) on.add("ريفيرب")
         if (vibratoOn) on.add("فيبريتو")
         if (distOn) on.add("دستورشن")
+        if (readerOn) on.add("مؤثر القراء ${readerStrength.toInt()}٪")
         return if (on.isEmpty()) "بدون مؤثرات" else on.joinToString("، ")
     }
 }
