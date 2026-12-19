@@ -441,46 +441,103 @@ class JobService : Service() {
 
     // ---------- studio save ----------
 
-    /** يقرأ WAV 16 بت أحادي كما يكتبه المسجل. */
-    private fun readWav16(f: File): Pair<Int, FloatArray> {
-        var resRate = 48000
-        var resData = FloatArray(0)
+    /** تسجيل خام: معدل العينة وعدد القنوات وعمق البت، والبيانات متشابكة. */
+    class WavData(val rate: Int, val channels: Int, val bits: Int, val data: FloatArray)
+
+    /** يقرأ WAV 16 أو 24 بت، أحادي أو ستيريو، كما يكتبه المسجل. */
+    private fun readWav(f: File): WavData {
+        var rate = 48000
+        var ch = 1
+        var bits = 16
+        var res = FloatArray(0)
         RandomAccessFile(f, "r").use { raf ->
             val head = ByteArray(12)
             raf.readFully(head)
-            var rate = 48000
-            var ch = 1
-            var bits = 16
             while (raf.filePointer < raf.length() - 8) {
                 val id = ByteArray(4); raf.readFully(id)
-                val size = java.nio.ByteBuffer.wrap(ByteArray(4).also { raf.readFully(it) }).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+                val size = java.nio.ByteBuffer.wrap(ByteArray(4).also { raf.readFully(it) })
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN).int
                 val name = String(id)
                 if (name == "fmt ") {
-                    val b = ByteArray(size); raf.readFully(b)
-                    val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    bb.short; ch = bb.short.toInt(); rate = bb.int; bb.int; bb.short; bits = bb.short.toInt()
+                    val bb = java.nio.ByteBuffer.wrap(ByteArray(size).also { raf.readFully(it) })
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    bb.short; ch = bb.short.toInt().coerceAtLeast(1); rate = bb.int; bb.int
+                    bb.short; bits = bb.short.toInt().coerceAtLeast(16)
                 } else if (name == "data") {
                     val len = minOf(size.toLong(), raf.length() - raf.filePointer).toInt()
-                    val b = ByteArray(len); raf.readFully(b)
-                    val frames = len / 2 / ch.coerceAtLeast(1)
-                    val out = FloatArray(frames)
-                    for (i in 0 until frames) {
-                        var acc = 0
-                        for (c in 0 until ch.coerceAtLeast(1)) {
-                            val lo = b[(i * ch + c) * 2].toInt() and 0xff
-                            val hi = b[(i * ch + c) * 2 + 1].toInt()
-                            acc += ((hi shl 8) or lo).toShort().toInt()
+                    val bytes = ByteArray(len); raf.readFully(bytes)
+                    val step = if (bits >= 24) 3 else 2
+                    val count = len / step
+                    res = FloatArray(count)
+                    for (i in 0 until count) {
+                        val o = i * step
+                        res[i] = if (step == 3) {
+                            val v = (bytes[o].toInt() and 0xff) or ((bytes[o + 1].toInt() and 0xff) shl 8) or
+                                (bytes[o + 2].toInt() shl 16)
+                            v / 8388608f
+                        } else {
+                            (((bytes[o + 1].toInt() shl 8) or (bytes[o].toInt() and 0xff)).toShort()) / 32768f
                         }
-                        out[i] = acc.toFloat() / (ch.coerceAtLeast(1) * 32768f)
                     }
-                    resRate = rate; resData = out
-                    return@use
+                    return WavData(rate, ch, if (step == 3) 24 else 16, res)
                 } else {
                     raf.seek(raf.filePointer + size)
                 }
             }
         }
-        return resRate to resData
+        return WavData(rate, ch, bits, res)
+    }
+
+    private fun writeWav(out: File, rate: Int, channels: Int, bits: Int, data: FloatArray) {
+        val step = if (bits == 24) 3 else 2
+        val dataBytes = data.size * step
+        RandomAccessFile(out, "rw").use { raf ->
+            val blockAlign = channels * step
+            val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            hdr.put("RIFF".toByteArray()); hdr.putInt(36 + dataBytes); hdr.put("WAVE".toByteArray())
+            hdr.put("fmt ".toByteArray()); hdr.putInt(16); hdr.putShort(1); hdr.putShort(channels.toShort())
+            hdr.putInt(rate); hdr.putInt(rate * blockAlign); hdr.putShort(blockAlign.toShort()); hdr.putShort(bits.toShort())
+            hdr.put("data".toByteArray()); hdr.putInt(dataBytes)
+            raf.write(hdr.array())
+            val bytes = ByteArray(dataBytes)
+            var o = 0
+            for (v0 in data) {
+                val v = v0.coerceIn(-1f, 1f)
+                if (step == 3) {
+                    val smp = (v * 8388607f).toInt()
+                    bytes[o] = (smp and 0xff).toByte(); bytes[o + 1] = ((smp shr 8) and 0xff).toByte()
+                    bytes[o + 2] = ((smp shr 16) and 0xff).toByte()
+                } else {
+                    val smp = (v * 32767f).toInt().coerceIn(-32768, 32767)
+                    bytes[o] = (smp and 0xff).toByte(); bytes[o + 1] = ((smp shr 8) and 0xff).toByte()
+                }
+                o += step
+            }
+            raf.write(bytes)
+        }
+    }
+
+    /** يمرّر التسجيل الخام على سلسلة المؤثرات ويكتبه WAV بنفس معدل العينة والقنوات والعمق. */
+    private fun renderStudio(src: File, fx: StudioFx, out: File): WavData {
+        val wav = readWav(src)
+        val ch = wav.channels.coerceAtLeast(1)
+        val frames = wav.data.size / ch
+        val tailFrames = (fx.tailMs() * wav.rate / 1000).toInt()
+        val total = frames + tailFrames
+        val buf = FloatArray(total * ch)
+        System.arraycopy(wav.data, 0, buf, 0, wav.data.size)
+        val chain = LiveChain(fx, wav.rate, ch)
+        var k = 0
+        while (k < total && !cancelled) {
+            val n = minOf(4096, total - k)
+            val block = FloatArray(n * ch)
+            System.arraycopy(buf, k * ch, block, 0, n * ch)
+            chain.process(block, n)
+            System.arraycopy(block, 0, buf, k * ch, n * ch)
+            k += n
+        }
+        writeWav(out, wav.rate, ch, wav.bits, buf)
+        return WavData(wav.rate, ch, wav.bits, buf)
     }
 
     private fun runStudioSave(j: Job.StudioSave) {
@@ -489,44 +546,25 @@ class JobService : Service() {
         val out = newOut("wav")
         thread {
             try {
-                val (rate, dry) = readWav16(src)
-                if (dry.isEmpty()) { handler.post { fail("التسجيل فاضي. سجّل من جديد.") }; return@thread }
-                val tailFrames = (j.fx.tailMs() * rate / 1000).toInt()
-                val total = dry.size + tailFrames
-                val buf = FloatArray(total)
-                System.arraycopy(dry, 0, buf, 0, dry.size)
-                var i = 0
-                val chain = LiveChain(j.fx, rate, 1)
-                var k = 0
-                while (k < total && !cancelled) {
-                    val n = minOf(4096, total - k)
-                    val block = FloatArray(n)
-                    System.arraycopy(buf, k, block, 0, n)
-                    chain.process(block, n)
-                    System.arraycopy(block, 0, buf, k, n)
-                    k += n
-                }
-                RandomAccessFile(out, "rw").use { raf ->
-                    val dataBytes = buf.size * 2
-                    val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    hdr.put("RIFF".toByteArray()); hdr.putInt(36 + dataBytes); hdr.put("WAVE".toByteArray())
-                    hdr.put("fmt ".toByteArray()); hdr.putInt(16); hdr.putShort(1); hdr.putShort(1)
-                    hdr.putInt(rate); hdr.putInt(rate * 2); hdr.putShort(2); hdr.putShort(16)
-                    hdr.put("data".toByteArray()); hdr.putInt(dataBytes)
-                    raf.write(hdr.array())
-                    val bytes = ByteArray(buf.size * 2)
-                    for (s in buf.indices) {
-                        val v = (buf[s] * 32767f).toInt().coerceIn(-32768, 32767)
-                        bytes[s * 2] = (v and 0xff).toByte()
-                        bytes[s * 2 + 1] = ((v shr 8) and 0xff).toByte()
-                    }
-                    raf.write(bytes)
-                }
+                if (readWav(src).data.isEmpty()) { handler.post { fail("التسجيل فاضي. سجّل من جديد.") }; return@thread }
+                val rendered = renderStudio(src, j.fx, out)
                 if (cancelled) { handler.post { fail("تم إلغاء الحفظ.") }; return@thread }
-                val name = j.name.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().ifEmpty { "منتاجي" } +
-                    "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".wav"
-                val (disp, uri) = saveToStore(out, Kind.AUDIO, name, "audio/x-wav", j.name, null)
-                Projects.add(this, uri?.toString() ?: "", disp, Kind.AUDIO, "تسجيل الاستوديو", j.fx.summary())
+                // لو المستخدم اختار M4A، بيتحوّل بعد المعالجة بنفس معدل العينة والقنوات.
+                var toSave = out
+                val p = j.params
+                if (p != null) {
+                    val conv = newOut(p.format)
+                    AudioConvert.convert(this, Uri.fromFile(out), conv, p, { cancelled }) { }
+                    toSave = conv
+                }
+                val ext = toSave.extension.ifEmpty { "wav" }
+                val mime = when (ext) { "wav" -> "audio/x-wav"; "m4a", "mp4" -> "audio/mp4"; else -> "audio/mpeg" }
+                val name = j.name.replace(Regex("[\\\\/:*?\"<>|\n\r]"), " ").trim().ifEmpty { "منتاجي" } +
+                    "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + "." + ext
+                val note = "${j.fx.summary()} · ${rendered.rate / 1000} كيلوهرتز · " +
+                    (if (rendered.channels == 2) "ستيريو" else "مونو") + " · ${rendered.bits} بت"
+                val (disp, uri) = saveToStore(toSave, Kind.AUDIO, name, mime, j.name, note)
+                Projects.add(this, uri?.toString() ?: "", disp, Kind.AUDIO, "تسجيل الاستوديو", note)
                 handler.post {
                     Bus.job.value = JobUi.Saved(disp, Kind.AUDIO, uri?.toString() ?: "")
                     finish("تم حفظ التسجيل", "المجلد: Music/Montajee")
@@ -545,38 +583,8 @@ class JobService : Service() {
         val out = newOut("wav")
         thread {
             try {
-                val (rate, dry) = readWav16(src)
-                if (dry.isEmpty()) { handler.post { fail("التسجيل فاضي. سجّل من جديد.") }; return@thread }
-                val tailFrames = (j.fx.tailMs() * rate / 1000).toInt()
-                val total = dry.size + tailFrames
-                val buf = FloatArray(total)
-                System.arraycopy(dry, 0, buf, 0, dry.size)
-                val chain = LiveChain(j.fx, rate, 1)
-                var k = 0
-                while (k < total && !cancelled) {
-                    val n = minOf(4096, total - k)
-                    val block = FloatArray(n)
-                    System.arraycopy(buf, k, block, 0, n)
-                    chain.process(block, n)
-                    System.arraycopy(block, 0, buf, k, n)
-                    k += n
-                }
-                RandomAccessFile(out, "rw").use { raf ->
-                    val dataBytes = buf.size * 2
-                    val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    hdr.put("RIFF".toByteArray()); hdr.putInt(36 + dataBytes); hdr.put("WAVE".toByteArray())
-                    hdr.put("fmt ".toByteArray()); hdr.putInt(16); hdr.putShort(1); hdr.putShort(1)
-                    hdr.putInt(rate); hdr.putInt(rate * 2); hdr.putShort(2); hdr.putShort(16)
-                    hdr.put("data".toByteArray()); hdr.putInt(dataBytes)
-                    raf.write(hdr.array())
-                    val bytes = ByteArray(buf.size * 2)
-                    for (s in buf.indices) {
-                        val v = (buf[s] * 32767f).toInt().coerceIn(-32768, 32767)
-                        bytes[s * 2] = (v and 0xff).toByte()
-                        bytes[s * 2 + 1] = ((v shr 8) and 0xff).toByte()
-                    }
-                    raf.write(bytes)
-                }
+                if (readWav(src).data.isEmpty()) { handler.post { fail("التسجيل فاضي. سجّل من جديد.") }; return@thread }
+                renderStudio(src, j.fx, out)
                 handler.post {
                     Bus.job.value = JobUi.Done(out.absolutePath, Kind.AUDIO, "التسجيل جاهز بالمؤثرات: ${j.fx.summary()}")
                     finish("تم تجهيز التسجيل", "افتح منتاجي للمعاينة أو التصدير")

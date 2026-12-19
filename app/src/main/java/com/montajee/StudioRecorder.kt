@@ -83,19 +83,29 @@ class StudioRecorder : Service() {
         var file = File(dir, "studio_${System.currentTimeMillis()}.wav")
         while (true) {
             val fm = settings
-            rate = 48000
-            val minRec = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            if (minRec <= 0) { Bus.studio.value = StudioUi.Failed("إعدادات التسجيل غير مدعومة على هذا الجهاز."); break }
+            val setup = fm.setup
+            rate = setup.rate.coerceIn(8000, 192000)
+            val ch = if (setup.channels == 2) 2 else 1
+            // 24 بت بيتسجل من المايك بالـfloat (أدق من 16 بت)، والـWAV بيتكتب 24 بت فعلاً.
+            val bits = if (setup.format == "wav" && setup.bits == 24) 24 else 16
+            val useFloat = bits == 24
+            val enc = if (useFloat) AudioFormat.ENCODING_PCM_FLOAT else AudioFormat.ENCODING_PCM_16BIT
+            val inMask = if (ch == 2) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
+            val outMask = if (ch == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+            val minRec = AudioRecord.getMinBufferSize(rate, inMask, enc)
+            if (minRec <= 0) {
+                Bus.studio.value = StudioUi.Failed("إعدادات التسجيل دي مش مدعومة على هذا الجهاز. جرّب 48 كيلوهرتز مونو.")
+                break
+            }
             val rec = try {
-                AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    max(minRec, 4096))
+                AudioRecord(MediaRecorder.AudioSource.MIC, rate, inMask, enc, max(minRec, 8192))
             } catch (e: Exception) { null }
             if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
                 Bus.studio.value = StudioUi.Failed("تعذّر فتح المايكروفون. قد يكون مستخدمًا في تطبيق آخر.")
                 try { rec?.release() } catch (_: Exception) {}
                 break
             }
-            val minTrk = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+            val minTrk = AudioTrack.getMinBufferSize(rate, outMask, AudioFormat.ENCODING_PCM_FLOAT)
             val track = try {
                 AudioTrack.Builder()
                     .setAudioAttributes(
@@ -107,70 +117,67 @@ class StudioRecorder : Service() {
                         AudioFormat.Builder()
                             .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                             .setSampleRate(rate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+                            .setChannelMask(outMask).build()
                     )
-                    .setBufferSizeInBytes(max(minTrk, 4096))
+                    .setBufferSizeInBytes(max(minTrk, 8192))
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                     .build()
             } catch (e: Exception) { null }
-            val chain = LiveChain(fm.fx, rate, 1)
+            val chain = LiveChain(fm.fx, rate, ch)
             var totalBytes = 0L
             var frames = 0L
             val peaks = ArrayList<Float>()
+            val blockFrames = 512
+            val floatBuf = FloatArray(blockFrames * ch)
+            val shortBuf = ShortArray(blockFrames * ch)
+            val wet = FloatArray(blockFrames * ch)
+            val dry = FloatArray(blockFrames * ch)
             try {
                 RandomAccessFile(file, "rw").use { raf ->
                     raf.write(ByteArray(44))
                     rec.startRecording()
                     try { track?.play() } catch (_: Exception) {}
-                    val buf = ShortArray(256)
-                    val out = FloatArray(256)
                     var lastPost = 0L
                     var chunkPeak = 0f
-                    var chunkCount = 0
                     while (running) {
-                        val n = rec.read(buf, 0, buf.size)
+                        val n = if (useFloat) rec.read(floatBuf, 0, floatBuf.size, AudioRecord.READ_BLOCKING)
+                                else rec.read(shortBuf, 0, shortBuf.size)
                         if (n <= 0) continue
-                        for (i in 0 until n) out[i] = buf[i] / 32768f
-                        chain.process(out, n)
+                        for (i in 0 until n) {
+                            dry[i] = if (useFloat) floatBuf[i] else shortBuf[i] / 32768f
+                            wet[i] = dry[i]
+                        }
+                        val fr = n / ch
+                        chain.process(wet, fr)
                         if (!paused) {
-                            // خام على القرص
-                            for (i in 0 until n) {
-                                val v = (buf[i] * fm.inputTrim).toInt().coerceIn(-32768, 32767)
-                                raf.write(v and 0xff); raf.write((v shr 8) and 0xff)
-                            }
-                            totalBytes += n * 2L
-                            frames += n
-                            // مونيتور بالمؤثرات
+                            // الخام على القرص (قبل المؤثرات) عشان المؤثرات تفضل قابلة للتغيير بعد التسجيل
+                            writePcm(raf, dry, n, bits, fm.inputTrim)
+                            totalBytes += n.toLong() * (bits / 8)
+                            frames += fr
                             if (fm.fx.monitorOn && track != null) {
                                 val m = fm.fx.monitorLevel.coerceIn(0f, 1f)
-                                for (i in 0 until n) out[i] *= m
-                                try { track.write(out, 0, n, AudioTrack.WRITE_BLOCKING) } catch (_: Exception) {}
+                                for (i in 0 until n) wet[i] *= m
+                                try { track.write(wet, 0, n, AudioTrack.WRITE_BLOCKING) } catch (_: Exception) {}
                             }
-                            for (i in 0 until n) { val a = abs(out[i]); if (a > chunkPeak) chunkPeak = a }
-                            chunkCount += n
+                            for (i in 0 until n) { val a = abs(wet[i]); if (a > chunkPeak) chunkPeak = a }
                         }
                         val now = System.currentTimeMillis()
                         if (now - lastPost > 70) {
                             lastPost = now
-                            peaks.add(chunkPeak); chunkPeak = 0f; chunkCount = 0
+                            peaks.add(chunkPeak); chunkPeak = 0f
                             while (peaks.size > 600) peaks.removeAt(0)
                             Bus.studio.value = StudioUi.Recording(
                                 elapsedMs = frames * 1000L / rate,
                                 level = chunkPeak,
                                 paused = paused,
                                 peaks = peaks.toFloatArray(),
-                                latencyMs = estimateLatency(minRec, minTrk),
+                                latencyMs = estimateLatency(minRec, minTrk, ch),
                             )
                         }
                     }
                     try { rec.stop() } catch (_: Exception) {}
-                    val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    hdr.put("RIFF".toByteArray()); hdr.putInt((36 + totalBytes).toInt()); hdr.put("WAVE".toByteArray())
-                    hdr.put("fmt ".toByteArray()); hdr.putInt(16); hdr.putShort(1); hdr.putShort(1)
-                    hdr.putInt(rate); hdr.putInt(rate * 2); hdr.putShort(2); hdr.putShort(16)
-                    hdr.put("data".toByteArray()); hdr.putInt(totalBytes.toInt())
-                    raf.seek(0); raf.write(hdr.array())
+                    writeWavHeader(raf, rate, ch, bits, totalBytes)
                 }
                 if (restartRequested) {
                     try { file.delete() } catch (_: Exception) {}
@@ -197,8 +204,43 @@ class StudioRecorder : Service() {
         stopSelf()
     }
 
-    private fun estimateLatency(recBuf: Int, trkBuf: Int): Int =
-        ((recBuf + trkBuf) * 1000) / (rate * 2)
+    /** يكتب عينات PCM بالمعدل المطلوب: 16 بت أو 24 بت (من قيم float). */
+    private fun writePcm(raf: RandomAccessFile, data: FloatArray, n: Int, bits: Int, trim: Float) {
+        val bytes = ByteArray(n * (bits / 8))
+        if (bits == 24) {
+            var o = 0
+            for (i in 0 until n) {
+                val v = (data[i] * trim).coerceIn(-1f, 1f)
+                val s = (v * 8388607f).toInt()
+                bytes[o] = (s and 0xff).toByte()
+                bytes[o + 1] = ((s shr 8) and 0xff).toByte()
+                bytes[o + 2] = ((s shr 16) and 0xff).toByte()
+                o += 3
+            }
+        } else {
+            var o = 0
+            for (i in 0 until n) {
+                val s = (data[i] * trim * 32767f).toInt().coerceIn(-32768, 32767)
+                bytes[o] = (s and 0xff).toByte()
+                bytes[o + 1] = ((s shr 8) and 0xff).toByte()
+                o += 2
+            }
+        }
+        raf.write(bytes)
+    }
+
+    private fun writeWavHeader(raf: RandomAccessFile, rate: Int, ch: Int, bits: Int, dataBytes: Long) {
+        val blockAlign = ch * bits / 8
+        val hdr = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        hdr.put("RIFF".toByteArray()); hdr.putInt((36 + dataBytes).toInt()); hdr.put("WAVE".toByteArray())
+        hdr.put("fmt ".toByteArray()); hdr.putInt(16); hdr.putShort(1); hdr.putShort(ch.toShort())
+        hdr.putInt(rate); hdr.putInt(rate * blockAlign); hdr.putShort(blockAlign.toShort()); hdr.putShort(bits.toShort())
+        hdr.put("data".toByteArray()); hdr.putInt(dataBytes.toInt())
+        raf.seek(0); raf.write(hdr.array())
+    }
+
+    private fun estimateLatency(recBuf: Int, trkBuf: Int, ch: Int): Int =
+        ((recBuf + trkBuf) * 1000) / (rate * 2 * ch)
 
     private fun ensureChannel() {
         val nm = getSystemService(NotificationManager::class.java)
@@ -257,7 +299,11 @@ class StudioRecorder : Service() {
 }
 
 /** إعدادات بدء التسجيل: المؤثرات مشتركة بالمرجع حتى تُعدَّل أثناء التسجيل. */
-class StudioSettings(val fx: StudioFx = StudioFx(), val inputTrim: Float = 1f)
+class StudioSettings(
+    val fx: StudioFx = StudioFx(),
+    val inputTrim: Float = 1f,
+    val setup: RecSetup = RecSetup(),
+)
 
 sealed interface StudioUi {
     data object Idle : StudioUi

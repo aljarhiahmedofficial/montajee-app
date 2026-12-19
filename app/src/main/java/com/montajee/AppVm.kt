@@ -49,6 +49,7 @@ sealed interface Screen {
     data object AudioTools : Screen
     data object FxAdvanced : Screen
     data object BlindCamera : Screen
+    data object RecorderActive : Screen
 }
 
 class AppVm : ViewModel() {
@@ -238,6 +239,7 @@ class AppVm : ViewModel() {
         Screen.EnhanceVideo -> "EnhanceVideo"; Screen.EnhanceAudio -> "EnhanceAudio"
         Screen.AudioTools -> "AudioTools"; Screen.FxAdvanced -> "FxAdvanced"
         Screen.BlindCamera -> "BlindCamera"
+        Screen.RecorderActive -> "RecorderActive"
     }
 
     fun screenByName(n: String): Screen? = when (n) {
@@ -258,6 +260,7 @@ class AppVm : ViewModel() {
         "EnhanceVideo" -> Screen.EnhanceVideo; "EnhanceAudio" -> Screen.EnhanceAudio
         "AudioTools" -> Screen.AudioTools; "FxAdvanced" -> Screen.FxAdvanced
         "BlindCamera" -> Screen.BlindCamera
+        "RecorderActive" -> Screen.RecorderActive
         else -> null
     }
 

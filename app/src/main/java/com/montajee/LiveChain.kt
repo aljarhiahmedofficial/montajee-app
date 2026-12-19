@@ -75,6 +75,7 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
     private val hpf = Array(channels) { Biquad() }
     private val hpfZ = Array(channels) { FloatArray(2) }
     private val compEnv = Array(channels) { 0f }
+    private val denoise = Array(channels) { DenoiseChannel(sampleRate, p.denoiseStrength) }
     private val gateEnv = Array(channels) { 0f }
     private val gateGain = Array(channels) { 1f }
     // تقليل ضوضاء متعدد النطاقات: يقيس أرضية الضوضاء في كل نطاق ويخفّضها حتى أثناء الكلام
@@ -150,6 +151,7 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
         hpfOn = p.hpfOn
         hpfA = (1.0 / (1.0 + 2.0 * PI * p.hpfHz.coerceIn(40f, 400f) / sampleRate)).toFloat()
         gateOn = p.denoiseOn
+        for (c in 0 until channels) denoise[c].strength = p.denoiseStrength
         for (c in 0 until channels) {
             nbLow[c].reset(); nbHigh[c].reset()
             nbLow[c].lowPass(320.0, 0.7, sampleRate)
@@ -228,30 +230,8 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
                     hpfZ[c][0] = x; hpfZ[c][1] = y; x = y
                 }
 
-                // تقليل ضوضاء متعدد النطاقات (بيشتغل على الكلام نفسه، مش على السكوت بس)
-                if (gateOn) {
-                    val low = nbLow[c].p(x)
-                    val high = nbHigh[c].p(x)
-                    val mid = x - low - high
-                    val s0 = p.denoiseStrength.coerceIn(0f, 1f)
-                    val atk = 0.35f; val rel = 0.02f
-                    fun env(prev: Float, v: Float) = if (abs(v) > prev) prev + (abs(v) - prev) * atk else prev + (abs(v) - prev) * rel
-                    nbEnvLow[c] = env(nbEnvLow[c], low)
-                    nbEnvMid[c] = env(nbEnvMid[c], mid)
-                    nbEnvHigh[c] = env(nbEnvHigh[c], high)
-                    fun gainFor(env: Float, floor: Float): Pair<Float, Float> {
-                        val snr = env / (floor + 1e-6f)
-                        val g = ((snr - 1f) / (snr + 1f)).coerceIn(0f, 1f)
-                        val att = 1f - s0 * (1f - g)
-                        val newFloor = if (env < floor) floor * 0.9995f + env * 0.0005f else floor * 1.00002f + 1e-9f
-                        return att to newFloor.coerceIn(1e-6f, 1f)
-                    }
-                    val (gl, fl) = gainFor(nbEnvLow[c], nbFloorLow[c]); nbFloorLow[c] = fl
-                    val (gm, fm) = gainFor(nbEnvMid[c], nbFloorMid[c]); nbFloorMid[c] = fm
-                    val (gh, fh) = gainFor(nbEnvHigh[c], nbFloorHigh[c]); nbFloorHigh[c] = fh
-                    x = low * gl + mid * gm + high * gh
-                }
-
+                // تقليل ضوضاء طيفي: بصمة ضوضاء + طرح متحفظ + حماية نطاق الكلام + expander ناعم
+                if (gateOn) x = denoise[c].next(x)
                 // الترددات
                 if (eqActive) for (b in 0 until 10) x = eqBands[c][b].p(x)
 

@@ -91,6 +91,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioTools -> "أدوات تحرير الصوت"
         Screen.FxAdvanced -> "مؤثرات الغناء"
         Screen.BlindCamera -> "كاميرا الكفيف"
+        Screen.RecorderActive -> "التسجيل"
     }
     BackHandler(enabled = vm.stack.size > 1) {
         if (top == Screen.Progress) activity.moveTaskToBack(true) else vm.pop()
@@ -134,6 +135,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.AudioTools -> AudioToolsScreen(vm)
         Screen.FxAdvanced -> FxAdvancedScreen(vm)
         Screen.BlindCamera -> BlindCameraScreen(activity)
+        Screen.RecorderActive -> RecorderActiveScreen(vm)
     }
         UpdateOverlay(vm, ctx)
     }

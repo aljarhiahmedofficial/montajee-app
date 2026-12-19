@@ -52,11 +52,14 @@ fun StudioScreen(vm: AppVm) {
     var dryDur by remember { mutableLongStateOf(0L) }
     var name by remember { mutableStateOf("تسجيل صوتي") }
     var announce by remember { mutableStateOf("") }
+    var setup by remember { mutableStateOf(RecPrefs.load(ctx)) }
+    fun updateSetup(s2: RecSetup) { setup = s2; RecPrefs.save(ctx, s2) }
     val haptic = LocalHapticFeedback.current
     fun change(block: () -> Unit) { block(); fx.touch(); vm.studioTick++ }
     fun startRec() {
         Bus.studio.value = StudioUi.Idle
-        StudioRecorder.start(ctx, StudioSettings(fx, 1f))
+        StudioRecorder.start(ctx, StudioSettings(fx, 1f, setup))
+        vm.push(Screen.RecorderActive)
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
     }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -122,12 +125,39 @@ fun StudioScreen(vm: AppVm) {
                 PrimaryButton("معاينة وتصدير (كل الصيغ)") {
                     startJob(vm, ctx, Job.StudioRender(dryPath!!, fx.copy()), Screen.Recorder)
                 }
-                SecondaryButton("حفظ سريع WAV بالمؤثرات") {
-                    startJob(vm, ctx, Job.StudioSave(dryPath!!, fx.copy(), name.ifBlank { "تسجيل صوتي" }), Screen.Recorder)
+                SecondaryButton(if (setup.format == "m4a") "حفظ سريع M4A بالمؤثرات" else "حفظ سريع WAV بالمؤثرات") {
+                    val p = if (setup.format == "m4a") ConvertParams("m4a", setup.bitrateKbps, setup.rate, setup.channels == 1) else null
+                    startJob(vm, ctx, Job.StudioSave(dryPath!!, fx.copy(), name.ifBlank { "تسجيل صوتي" }, false, p), Screen.Recorder)
                 }
                 SecondaryButton("إلغاء التسجيل وإعادة من الأول") { dryPath = null; Bus.studio.value = StudioUi.Idle }
                 InfoCard("بعد المعاينة تقدر تصدّر بأي صيغة، أو تطبّق ميزة تانية على التسجيل، أو تحوّله فيديو بصورة.")
             } else {
+                SectionTitle("إعدادات التسجيل")
+                InfoCard("الإعداد ده بيتطبق على التسجيل نفسه، وبيتحفظ كافتراضي للتسجيل الجاي. الحالي: ${setup.spoken()}.")
+                ChoiceGroup(
+                    "معدل العينات", listOf(48000, 44100, 22050, 16000), setup.rate,
+                    { r -> when (r) { 48000 -> "48 كيلوهرتز، الأعلى جودة"; 44100 -> "44.1 كيلوهرتز، قياسي"; 22050 -> "22.05 كيلوهرتز، أخف"; else -> "16 كيلوهرتز، أصغر حجم" } },
+                ) { r -> updateSetup(setup.copy(rate = r)) }
+                ChoiceGroup(
+                    "القنوات", listOf(1, 2), setup.channels,
+                    { c -> if (c == 1) "مونو، قناة واحدة" else "ستيريو، قناتين" },
+                ) { c -> updateSetup(setup.copy(channels = c)) }
+                ChoiceGroup(
+                    "صيغة الملف", listOf("wav", "m4a"), setup.format,
+                    { f -> if (f == "wav") "WAV، بدون ضغط" else "M4A، مضغوط AAC" },
+                ) { f -> updateSetup(setup.copy(format = f)) }
+                if (setup.format == "wav") {
+                    ChoiceGroup(
+                        "جودة WAV", listOf(16, 24), setup.bits,
+                        { b -> if (b == 16) "16 بت" else "24 بت، أدق" },
+                    ) { b -> updateSetup(setup.copy(bits = b)) }
+                } else {
+                    ChoiceGroup(
+                        "جودة M4A", listOf(96, 128, 192, 256), setup.bitrateKbps,
+                        { k -> "$k كيلوبت في الثانية" },
+                    ) { k -> updateSetup(setup.copy(bitrateKbps = k)) }
+                }
+
                 SectionTitle("قبل التسجيل: اضبط المؤثرات")
                 PrimaryButton("تفعيل أداء القراء") {
                     preset = StudioPresets.all.first { it.name == "أداء القراء" }
@@ -177,7 +207,12 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
     SectionTitle("تنظيف الضوضاء")
     InfoCard("يشيل الضوضاء الخلفية من الكلام نفسه مش وقت السكوت بس، ويخفض الترددات الواطية زي دوشة المروحة.")
     SwitchRow("تقليل الضوضاء", fx.denoiseOn) { v -> onChange { fx.denoiseOn = v } }
-    if (fx.denoiseOn) LabeledSlider("قوة التنظيف", fx.denoiseStrength, 0f..1f, 0.05f, ::pct) { v -> onChange { fx.denoiseStrength = v } }
+    if (fx.denoiseOn) {
+        InfoCard("تنظيف طيفي: التطبيق بياخد بصمة ضوضاء من أول التسجيل ويشيلها من الكلام، مع حماية نطاق الكلام عشان الصوت يفضل طبيعي.")
+        LabeledSlider("قوة إزالة الضوضاء", fx.denoiseStrength * 100f, 0f..100f, 1f, { it.toInt().toString() }) { v ->
+            onChange { fx.denoiseStrength = (v / 100f).coerceIn(0f, 1f) }
+        }
+    }
     SwitchRow("قطع الترددات الواطية", fx.hpfOn) { v -> onChange { fx.hpfOn = v } }
     if (fx.hpfOn) LabeledSlider("تردد القطع", fx.hpfHz, 40f..300f, 10f, { "${it.toInt()} هرتز" }) { v -> onChange { fx.hpfHz = v } }
 
