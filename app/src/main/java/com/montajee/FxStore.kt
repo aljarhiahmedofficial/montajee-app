@@ -13,7 +13,28 @@ object FxStore {
     private const val PREFS = "montajee"
     private const val KEY = "studio_fx_json"
 
+    private var app: Context? = null
+    private var pending: StudioFx? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val flushTask = Runnable { pending?.let { p -> app?.let { c -> write(c, p) } } }
+
+    /** حفظ مؤجّل بسيط: السحب على الشريط بيعمل تغييرات كتير في الثانية، مش لازم نكتبهم كلهم. */
     fun save(ctx: Context, f: StudioFx) {
+        app = ctx.applicationContext
+        pending = f
+        main.removeCallbacks(flushTask)
+        main.postDelayed(flushTask, 400)
+    }
+
+    /** حفظ فوري (عند onPause أو الإغلاق). */
+    fun saveNow(ctx: Context, f: StudioFx) {
+        app = ctx.applicationContext
+        pending = null
+        main.removeCallbacks(flushTask)
+        write(ctx.applicationContext, f)
+    }
+
+    private fun write(ctx: Context, f: StudioFx) {
         try {
             val o = JSONObject()
             o.put("inputGainDb", f.inputGainDb.toDouble()); o.put("monitorOn", f.monitorOn); o.put("monitorLevel", f.monitorLevel.toDouble())

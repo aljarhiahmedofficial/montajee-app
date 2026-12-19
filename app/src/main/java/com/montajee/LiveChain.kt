@@ -158,7 +158,8 @@ class LiveChain(
         }
         hpfOn = p.hpfOn
         hpfA = (1.0 / (1.0 + 2.0 * PI * p.hpfHz.coerceIn(40f, 400f) / sampleRate)).toFloat()
-        gateOn = p.denoiseOn && (!preview || (p.denoiseLive && liveDenoiseAllowed))
+        // التنظيف الطيفي على الملف بعد التسجيل بس. مسار المونيتورينج الحي من غير أي طرح طيفي.
+        gateOn = p.denoiseOn && !preview
         for (c in 0 until channels) denoise[c].strength = p.denoiseStrength
         for (c in 0 until channels) {
             nbLow[c].reset(); nbHigh[c].reset()

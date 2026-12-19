@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        try { FxStore.save(this, vm.studioFx) } catch (_: Throwable) { }
+        try { FxStore.saveNow(this, vm.studioFx) } catch (_: Throwable) { }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

@@ -144,8 +144,13 @@ class BlindCameraEngine(
     private var textSeen = false
     private var stt: SpeechRecognizer? = null
     private var listening = false
-    private var sttRestarts = 0
     private var speakUntil = 0L
+    // حالة التعرّف الصوتي: أجهزة كتير بتمنع تطبيقين من استخدام المايك مع بعض، فبنحاول
+    // كام مرة وبعدها بنقول للمستخدم يستخدم الدوس على الشاشة ونكمّل تصوير عادي.
+    private var sttFail = 0
+    private var sttNextAt = 0L
+    private var sttFallback = false
+    private var sttUnavailable = false
 
     private val faceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
@@ -211,17 +216,13 @@ class BlindCameraEngine(
                 }
                 p.unbindAll()
                 val video = if (setup.mode == "video") {
-                    val q = when {
-                        setup.videoW >= 3840 -> Quality.UHD
-                        setup.videoW >= 1920 -> Quality.FHD
-                        setup.videoW >= 1280 -> Quality.HD
-                        else -> Quality.SD
-                    }
+                    val q = qualityFor(setup.videoW, setup.videoH)
                     val rec = Recorder.Builder()
                         .setQualitySelector(QualitySelector.from(q, FallbackStrategy.lowerQualityOrHigherThan(q)))
                         .build()
                     val vcb = VideoCapture.Builder(rec)
                     if (setup.videoFps > 0) {
+                        // لازم المعدل يكون مدعوم فعلاً للدقة المختارة، وإلا التسجيل بيفشل على الجهاز.
                         try { vcb.setTargetFrameRate(android.util.Range(setup.videoFps, setup.videoFps)) } catch (_: Throwable) { }
                     }
                     vcb.build()
@@ -245,10 +246,22 @@ class BlindCameraEngine(
         }, ContextCompat.getMainExecutor(ctx))
     }
 
+    /** أقرب دقة يدعمها المسجّل للدقة اللي المستخدم اختارها (بدل خريطة ثابتة بتغلط مع 2K). */
+    private fun qualityFor(w: Int, h: Int): Quality = when {
+        w >= 3000 || h >= 2000 -> Quality.UHD
+        w >= 1700 || h >= 1000 -> Quality.FHD
+        w >= 1100 || h >= 700 -> Quality.HD
+        else -> Quality.SD
+    }
+
     private fun selector(): CameraSelector =
         if (setup.camera == "back") CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
 
     fun switchCamera() {
+        if (recording != null) {
+            speak("مش هينفع أبدّل الكاميرا والتسجيل شغال. أوقف التصوير الأول.", flush = true)
+            return
+        }
         front = !front
         speak(if (front) "الكاميرا الأمامية" else "الكاميرا الخلفية", flush = true)
         status(if (front) "الكاميرا الأمامية" else "الكاميرا الخلفية")
@@ -535,17 +548,22 @@ class BlindCameraEngine(
                         main.post { try { onRecording(true) } catch (_: Throwable) { } }
                         speak("بدأ التصوير.", flush = true)
                         startTicker()
+                        // لو التعرّف الصوتي كان فشل قبل بدء التسجيل، بنطمّن المستخدم بالبديل.
+                        if (sttFallback) main.postDelayed({
+                            if (recording != null) speak("التصوير شغال، استخدم الدوس على الشاشة عشان توقف.", flush = false)
+                        }, 1200)
                     }
                     is VideoRecordEvent.Finalize -> {
                         stopTicker()
                         recording = null
+                        resumeStt()
                         main.post { try { onRecording(false) } catch (_: Throwable) { } }
                         val secs = ((System.currentTimeMillis() - recordingStartedAt) / 1000).toInt()
                         if (event.hasError()) {
                             speak("التصوير وقف بمشكلة. جرّب تاني.", flush = true)
                         } else {
                             success()
-                            speak("اتحفظ الفيديو، مدته $secs ثانية، في مجلد منتاجي جوه الأفلام.", flush = true)
+                            speak("اتحفظ الفيديو، مدته $secs ثانية، في مجلد الأفلام، جوه مجلد منتاجي، باسم $name", flush = true)
                             onShot("Movies/Montajee/$name", null)
                         }
                     }
@@ -613,8 +631,15 @@ class BlindCameraEngine(
     // ---------- التصوير بالصوت ----------
 
     private fun startListening() {
+        if (!started || listening || sttFallback || sttUnavailable) return
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+            sttUnavailable = true
             status("التعرّف الصوتي مش متاح على الجهاز. دوس في أي مكان على الشاشة عشان تصور.")
+            return
+        }
+        val wait = sttNextAt - System.currentTimeMillis()
+        if (wait > 0) {
+            main.postDelayed({ if (started) startListening() }, wait.coerceAtMost(5000))
             return
         }
         main.post {
@@ -629,10 +654,7 @@ class BlindCameraEngine(
                             override fun onEndOfSpeech() { }
                             override fun onError(error: Int) {
                                 listening = false
-                                // أخطاء الوقت والضجيج عادية: نعيد الاستماع بهدوء بدل ما نزعّج المستخدم.
-                                if (started && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                                    if (sttRestarts < 400) { sttRestarts++; main.postDelayed({ startListening() }, 900) }
-                                }
+                                onSttError(error)
                             }
 
                             override fun onResults(results: android.os.Bundle?) {
@@ -671,7 +693,59 @@ class BlindCameraEngine(
         main.post {
             try { if (listening) stt?.cancel() } catch (_: Throwable) { }
             listening = false
+            // لازم نرجع نستمع بعد ما الكلام يخلص، وإلا الأوامر الصوتية بتقف بعد أول توجيه.
+            if (started && !sttFallback && !sttUnavailable) {
+                main.postDelayed({ if (started) startListening() }, 700)
+            }
         }
+    }
+
+    /**
+     * لو المايك مشغول (التسجيل أو الكاميرا شايلة المايك) أو التعرّف فشل أكتر من مرة،
+     * بنبلّغ المستخدم بالبديل مرة واحدة ونكمّل التصوير عادي من غير أي كراش.
+     */
+    private fun onSttError(error: Int) {
+        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+            sttUnavailable = true
+            status("محتاجين إذن المايك عشان أوامر الصوت. دوس في أي مكان على الشاشة.")
+            return
+        }
+        val micBusy = error == SpeechRecognizer.ERROR_AUDIO ||
+            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+            error == SpeechRecognizer.ERROR_CLIENT ||
+            error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+            error == SpeechRecognizer.ERROR_NETWORK ||
+            error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+        if (micBusy) {
+            sttFail++
+            if (sttFail >= 3) { enterSttFallback(); return }
+            sttNextAt = System.currentTimeMillis() + 800L * sttFail
+        } else {
+            sttFail = 0
+            sttNextAt = System.currentTimeMillis() + 900L
+        }
+        if (started) {
+            val d = (sttNextAt - System.currentTimeMillis()).coerceAtLeast(300)
+            main.postDelayed({ if (started) startListening() }, d)
+        }
+    }
+
+    private fun enterSttFallback() {
+        if (sttFallback) return
+        sttFallback = true
+        try { stt?.cancel() } catch (_: Throwable) { }
+        listening = false
+        val msg = if (setup.mode == "video" && recording != null) "التصوير شغال، استخدم الدوس على الشاشة عشان توقف."
+                  else "التعرّف الصوتي مش شغال دلوقتي، استخدم الدوس على الشاشة."
+        speak(msg, flush = true)
+    }
+
+    /** بعد ما التسجيل يخلص المايك بيرجع، فبنرجّع الأوامر الصوتية تاني. */
+    private fun resumeStt() {
+        sttFallback = false
+        sttFail = 0
+        sttNextAt = 0L
+        if (started) main.postDelayed({ if (started) startListening() }, 900)
     }
 
     private fun handleCommand(said: String) {

@@ -45,11 +45,19 @@ object CamCaps {
     fun video(ctx: Context, back: Boolean): List<Opt> = try {
         val m = map(ctx, back) ?: return emptyList()
         val sizes = m.getOutputSizes(MediaRecorder::class.java) ?: emptyArray<Size>()
+        // أعلى معدل إطارات بيدعمه الجهاز فعلاً، من نطاقات الكاميرا نفسها
+        val maxAe = try {
+            val id = cameraId(ctx, back)
+            val ch = if (id != null) ctx.getSystemService(CameraManager::class.java)?.getCameraCharacteristics(id) else null
+            ch?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.maxOfOrNull { it.upper } ?: 30
+        } catch (_: Throwable) { 30 }
         sizes.asSequence()
             .filter { it.width >= 640 && it.height >= 480 && it.width <= 4096 && it.height <= 4096 }
             .map { s ->
                 val dur = try { m.getOutputMinFrameDuration(MediaRecorder::class.java, s) } catch (_: Throwable) { 0L }
-                val fps = if (dur > 0) (1_000_000_000.0 / dur).toInt().coerceIn(1, 240) else 30
+                val byDur = if (dur > 0) (1_000_000_000.0 / dur).toInt().coerceIn(1, 240) else 0
+                val fps = if (byDur > 0) minOf(byDur, maxAe) else maxAe
                 Opt(s.width, s.height, snapFps(fps))
             }
             .distinctBy { it.w to it.h }

@@ -24,17 +24,17 @@ class DenoiseParams {
 /**
  * Streaming spectral-subtraction denoiser (Wiener-style gain) with a minimum-statistics noise tracker,
  * a high-pass stage and temporal/frequency gain smoothing. 1024-point STFT, 50% overlap, sqrt-Hann.
- * Output has the same length and timing as the input (the 512-sample latency is compensated).
+ * Output has the same length and timing as the input (the hop latency is compensated).
  */
 class DenoiseEngine(private val params: DenoiseParams, private val sampleRate: Int, private val channels: Int) {
     private val n = 1024
-    private val hop = 512
+    private val hop = n / 2
     private val bins = n / 2 + 1
     private val win = FloatArray(n) { sqrt(0.5f * (1f - cos(2.0 * PI * it / n).toFloat())) }
     private val cosT = FloatArray(n / 2) { cos(2.0 * PI * it / n).toFloat() }
     private val sinT = FloatArray(n / 2) { -sin(2.0 * PI * it / n).toFloat() }
     private val rev = IntArray(n).also { r ->
-        val bits = 10
+        val bits = Integer.numberOfTrailingZeros(n)
         for (i in 0 until n) { var x = i; var y = 0; for (b in 0 until bits) { y = (y shl 1) or (x and 1); x = x shr 1 }; r[i] = y }
     }
 
@@ -57,6 +57,7 @@ class DenoiseEngine(private val params: DenoiseParams, private val sampleRate: I
     }
 
     private val ch = Array(channels) { Chan() }
+    private val profileFrames = (0.4 * sampleRate / hop).toInt().coerceAtLeast(4)
     private var hb0 = 1f; private var hb1 = 0f; private var hb2 = 0f; private var ha1 = 0f; private var ha2 = 0f
     private var lastStrength = -1f
 
@@ -97,15 +98,17 @@ class DenoiseEngine(private val params: DenoiseParams, private val sampleRate: I
     private fun processFrame(c: Chan, strength: Float) {
         for (i in 0 until n) { c.re[i] = c.inBuf[i] * win[i]; c.im[i] = 0f }
         fft(c.re, c.im, false)
-        // Over-subtraction grows with strength but stays inside the range where speech survives.
-        val alpha = 1.2f + 2.3f * strength
-        val gMin = 10f.pow(-(8f + 18f * strength) / 20f)
+        // Over-subtraction 1.3 ثابت، وأرضية الكسب -12 ديسيبل (وأعمق شوية مع زيادة القوة).
+        val alpha = 1.3f
+        val gMin = 10f.pow(-(12f + 8f * strength) / 20f)
         val xiMin = 10f.pow(-25f / 20f)
         for (k in 0 until bins) {
             val p = c.re[k] * c.re[k] + c.im[k] * c.im[k]
             c.pow[k] = if (c.frames == 0) p else 0.6f * c.pow[k] + 0.4f * p
-            if (c.frames == 0) c.noise[k] = p
-            else {
+            if (c.frames < profileFrames) {
+                // بصمة الضوضاء: متوسط أول ٤٠٠ مللي من التسجيل (سكوت المستخدم قبل ما يتكلم).
+                c.noise[k] = if (c.frames == 0) p else c.noise[k] + (p - c.noise[k]) / (c.frames + 1).toFloat()
+            } else {
                 // Track the noise floor: follow it down at once, let it rise slowly.
                 c.noise[k] = if (c.pow[k] < c.noise[k]) 0.65f * c.noise[k] + 0.35f * c.pow[k] else c.noise[k] * 1.005f
             }
