@@ -26,6 +26,8 @@ data class CamSetup(
     val photoW: Int = 0,             // 0 = أعلى دقة يدعمها الجهاز
     val photoH: Int = 0,
     val flash: String = "auto",      // auto أو off أو on
+    /** التوجيه الصوتي أثناء تصوير الفيديو: مطفّي افتراضيًا عشان صوت التطبيق ما يتسجلش في الفيديو. */
+    val videoGuide: Boolean = false,
 ) {
     val modeLabel: String get() = if (mode == "video") "فيديو" else "صورة"
     val cameraLabel: String get() = if (camera == "front") "أمامية" else "خلفية"
@@ -51,6 +53,7 @@ object CamPrefs {
     private const val K_PW = "cam_photo_w"
     private const val K_PH = "cam_photo_h"
     private const val K_FLASH = "cam_flash"
+    private const val K_VGUIDE = "cam_vguide"
 
     fun load(ctx: Context): CamSetup = try {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -63,6 +66,7 @@ object CamPrefs {
             photoW = p.getInt(K_PW, 0),
             photoH = p.getInt(K_PH, 0),
             flash = p.getString(K_FLASH, "auto") ?: "auto",
+            videoGuide = p.getBoolean(K_VGUIDE, false),
         )
     } catch (_: Throwable) { CamSetup() }
 
@@ -72,7 +76,7 @@ object CamPrefs {
                 .putString(K_MODE, s.mode).putString(K_CAM, s.camera)
                 .putInt(K_VW, s.videoW).putInt(K_VH, s.videoH).putInt(K_FPS, s.videoFps)
                 .putInt(K_PW, s.photoW).putInt(K_PH, s.photoH)
-                .putString(K_FLASH, s.flash).apply()
+                .putString(K_FLASH, s.flash).putBoolean(K_VGUIDE, s.videoGuide).apply()
         } catch (_: Throwable) { }
     }
 }
@@ -133,6 +137,15 @@ fun BlindCameraSetupScreen(vm: AppVm) {
             { f -> when (f) { "auto" -> "أوتوماتيك، بيشتغل لو المكان ضلمة"; "on" -> "شغال دايمًا"; else -> "مقفول" } },
         ) { f -> update(setup.copy(flash = f)) }
 
+        if (setup.mode == "video") {
+            SwitchRow("التوجيه الصوتي أثناء تصوير الفيديو", setup.videoGuide) { v ->
+                update(setup.copy(videoGuide = v))
+            }
+            InfoCard(
+                if (setup.videoGuide) "شغال: التطبيق هيوجهك بالكلام أثناء التصوير، وصوته هيتسجل في الفيديو. لو مش عايز صوته في الفيديو سيبه مقفول."
+                else "مقفول: أثناء تصوير الفيديو التطبيق بيسكت خالص (مفيش توجيه ولا عدّ للوقت) عشان صوته ما يتسجلش. تقدر توقف التصوير بالكلام أو بالدوس على الشاشة."
+            )
+        }
         PrimaryButton(if (setup.mode == "video") "ابدأ تصوير الفيديو" else "افتح الكاميرا") {
             if (granted && ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 vm.push(Screen.BlindCameraLive)

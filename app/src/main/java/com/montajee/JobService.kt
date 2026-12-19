@@ -422,32 +422,19 @@ class JobService : Service() {
     private fun runFxRegions(j: Job.FxRegions) {
         if (hasAudioTrack(this, j.video) == false) { fail("هذا الفيديو لا يحتوي على صوت."); return }
         val dur = readDurationMs(this, j.video)
-        val regs = j.regions.filter { it.endMs - it.startMs >= 100 }.sortedBy { it.startMs }
+        var regs = j.regions.filter { it.endMs - it.startMs >= 100 }.sortedBy { it.startMs }
+        if (dur > 0) regs = regs.map { it.copy(startMs = it.startMs.coerceIn(0, dur), endMs = it.endMs.coerceIn(0, dur)) }
+        regs = regs.filter { it.endMs - it.startMs >= 100 }
         if (regs.isEmpty()) { fail("حدد منطقة واحدة على الأقل، ومدة كل منطقة ١٠٠ مللي ثانية على الأقل."); return }
         val info = readVideoInfo(this, j.video)
-        val items = ArrayList<EditedMediaItem>()
-        var pos = 0L
-        for (r in regs) {
-            val s = r.startMs.coerceAtLeast(pos)
-            val e = if (dur > 0) r.endMs.coerceAtMost(dur) else r.endMs
-            if (e - s < 100) continue
-            if (s - pos > 50) items.add(clipped(j.video, Seg(pos, s), true))
-            val mid = EditedMediaItem.Builder(
-                MediaItem.Builder().setUri(j.video).setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder().setStartPositionMs(s).setEndPositionMs(e).build()
-                ).build()
-            ).setRemoveVideo(true)
-                .setEffects(Effects(listOf(RangeFxProcessor(r.fx.copy(), e - s)), emptyList())).build()
-            items.add(mid)
-            pos = e
-        }
-        if (dur > 0 && dur - pos > 50) items.add(clipped(j.video, Seg(pos, dur), true))
-        if (items.isEmpty()) { fail("المناطق المحددة خارج مدة الفيديو."); return }
-        val audioSeq = EditedMediaItemSequence.Builder(items).build()
-        val videoSeq = EditedMediaItemSequence.Builder(EditedMediaItem.Builder(MediaItem.fromUri(j.video)).build()).build()
+        // تمريرة واحدة على الفيديو كله: الصوت برّه المناطق بيتنسخ زي ما هو، والمناطق بس هي اللي بتتعالج.
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(j.video))
+            .setEffects(Effects(listOf(RegionsFxProcessor(regs)), emptyList()))
+            .build()
+        val seq = EditedMediaItemSequence.Builder(item).build()
         val out = newOut("mp4")
-        startTransformer(Composition.Builder(videoSeq, audioSeq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
-            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "${regs.size} منطقة بمؤثراتها، وباقي الصوت كما هو.")
+        startTransformer(Composition.Builder(seq).build(), out, intermediateEncoder(info), MimeTypes.VIDEO_H264) {
+            Bus.job.value = JobUi.Done(out.absolutePath, Kind.VIDEO, "${regs.size} منطقة بمؤثراتها، وباقي الصوت زي ما هو.")
             finish("اكتملت المؤثرات", "افتح منتاجي لمعاينة النتيجة")
         }
     }

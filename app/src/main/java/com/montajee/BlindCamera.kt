@@ -270,8 +270,12 @@ class BlindCameraEngine(
 
     // ---------- الكلام ----------
 
+    /** أثناء تصوير الفيديو بنسكت تمامًا (إلا لو المستخدم شغّل التوجيه بنفسه) عشان صوت التطبيق ما يتسجلش. */
+    private fun quietNow(): Boolean = setup.mode == "video" && recording != null && !setup.videoGuide
+
     private fun speak(text: String, flush: Boolean = false) {
         if (text.isBlank()) return
+        if (quietNow()) { status(text); return }
         speakUntil = System.currentTimeMillis() + 900L + text.length * 70L
         if (flush) stopListening()
         speaker.say(text, flush)
@@ -284,6 +288,7 @@ class BlindCameraEngine(
 
     /** يقول التوجيه مرة واحدة، ومش بيكرره إلا لو الرسالة اتغيرت أو عدّت فترة. */
     private fun guide(text: String) {
+        if (quietNow()) return
         val now = System.currentTimeMillis()
         if (text == lastSpoken && now - lastSpokenAt < 4000) return
         lastSpoken = text
@@ -546,7 +551,9 @@ class BlindCameraEngine(
                 when (event) {
                     is VideoRecordEvent.Start -> {
                         main.post { try { onRecording(true) } catch (_: Throwable) { } }
-                        speak("بدأ التصوير.", flush = true)
+                        // إعلان واحد بس عند البدء، وبعد كده سكوت كامل أثناء التصوير.
+                        main.post { try { onStatus("بدأ التصوير") } catch (_: Throwable) { } }
+                        speaker.say("بدأ التصوير.", true)
                         startTicker()
                         // لو التعرّف الصوتي كان فشل قبل بدء التسجيل، بنطمّن المستخدم بالبديل.
                         if (sttFallback) main.postDelayed({
@@ -587,6 +594,7 @@ class BlindCameraEngine(
         val r = object : Runnable {
             override fun run() {
                 if (recording == null) return
+                if (quietNow()) { main.postDelayed(this, 10_000); return }
                 val secs = ((System.currentTimeMillis() - recordingStartedAt) / 1000).toInt()
                 if (secs > 0) speak("$secs ثانية", flush = false)
                 main.postDelayed(this, 10_000)
@@ -751,7 +759,8 @@ class BlindCameraEngine(
     private fun handleCommand(said: String) {
         val t = said.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
         when {
-            t.contains("قف") || t.contains("اوقف") || t.contains("خلص") || t.contains("انته") ->
+            t.contains("قف") || t.contains("اوقف") || t.contains("وقف") || t.contains("ستوب") ||
+                t.contains("خلص") || t.contains("انته") ->
                 if (setup.mode == "video" && recording != null) stopVideo() else Unit
             t.contains("صور") || t.contains("التقط") || t.contains("التقاط") || t.contains("خذ") || t.contains("التقطها") ->
                 capture()

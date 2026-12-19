@@ -444,6 +444,11 @@ fun FxRegionsScreen(vm: AppVm) {
             SectionTitle("المناطق المضافة")
             regions.forEachIndexed { i, r ->
                 InfoCard("منطقة ${i + 1}: من ${spoken(r.startMs)} إلى ${spoken(r.endMs)}، المؤثر: ${r.fx.summary()}")
+                SecondaryButton("معاينة منطقة ${i + 1} مع ثانيتين قبلها") {
+                    val pl = ps ?: return@SecondaryButton
+                    pl.seekTo((r.startMs - 2000).coerceAtLeast(0))
+                    if (!pl.playing) pl.toggle()
+                }
                 SecondaryButton("حذف منطقة ${i + 1}") { regions.removeAt(i) }
             }
             PrimaryButton("تطبيق المؤثرات وحفظ النتيجة", enabled = vm.video != null) {
