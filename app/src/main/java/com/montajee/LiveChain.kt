@@ -16,7 +16,13 @@ import kotlin.math.tanh
  * ترتيب السلسلة: دخل ← فلتر ← تنظيف ← ترددات ← كومبريسور ← طبقة/أوتوتيون ← هارموني ←
  * فوكودر ← إيكو ← ريفيرب ← فيبريتو ← دستورشن ← خرج.
  */
-class LiveChain(private val p: StudioFx, private val sampleRate: Int, private val channels: Int) {
+class LiveChain(
+    private val p: StudioFx,
+    private val sampleRate: Int,
+    private val channels: Int,
+    /** مسار المعاينة الحية: بيشيل إزالة الضوضاء الطيفية الثقيلة عشان الصوت ما يتقطعش أثناء التسجيل. */
+    private val preview: Boolean = false,
+) {
 
     private class Biquad {
         var b0 = 1f; var b1 = 0f; var b2 = 0f; var a1 = 0f; var a2 = 0f
@@ -75,7 +81,9 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
     private val hpf = Array(channels) { Biquad() }
     private val hpfZ = Array(channels) { FloatArray(2) }
     private val compEnv = Array(channels) { 0f }
-    private val denoise = Array(channels) { DenoiseChannel(sampleRate, p.denoiseStrength) }
+    private val denoise = Array(channels) { DenoiseChannel(sampleRate, p.denoiseStrength, if (preview) 512 else 1024) }
+    /** بيتقفل تلقائيًا لو معالجة البلوك عدّت 60% من مدة البلوك في الوضع الحي. */
+    @Volatile private var liveDenoiseAllowed = true
     private val gateEnv = Array(channels) { 0f }
     private val gateGain = Array(channels) { 1f }
     // تقليل ضوضاء متعدد النطاقات: يقيس أرضية الضوضاء في كل نطاق ويخفّضها حتى أثناء الكلام
@@ -150,7 +158,7 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
         }
         hpfOn = p.hpfOn
         hpfA = (1.0 / (1.0 + 2.0 * PI * p.hpfHz.coerceIn(40f, 400f) / sampleRate)).toFloat()
-        gateOn = p.denoiseOn
+        gateOn = p.denoiseOn && (!preview || (p.denoiseLive && liveDenoiseAllowed))
         for (c in 0 until channels) denoise[c].strength = p.denoiseStrength
         for (c in 0 until channels) {
             nbLow[c].reset(); nbHigh[c].reset()
@@ -199,6 +207,7 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
     /** يعالج [frames] إطارًا في [data] (متشابكة) في مكانها. */
     fun process(data: FloatArray, frames: Int) {
         if (seen != p.version) refresh()
+        val t0 = if (preview && gateOn) System.nanoTime() else 0L
         val inv = 1f / (1f + 0f)
         for (n in 0 until frames) {
             // كشف الطبقة كل 512 عينة قبل المعالجة
@@ -372,6 +381,14 @@ class LiveChain(private val p: StudioFx, private val sampleRate: Int, private va
                 vibW = (vibW + 1) % vibBuf[0].size
                 vibPhase += 2.0 * PI * vibRate / sampleRate
                 if (vibPhase > 2.0 * PI) vibPhase -= 2.0 * PI
+            }
+        }
+        if (t0 != 0L) {
+            val elapsedMs = (System.nanoTime() - t0) / 1_000_000.0
+            val blockMs = frames * 1000.0 / sampleRate
+            if (elapsedMs > blockMs * 0.6) {
+                // البلوك بقى بطيء على الجهاز: بنطفّي إزالة الضوضاء الحية بدل ما الصوت يتقطع.
+                liveDenoiseAllowed = false
             }
         }
     }

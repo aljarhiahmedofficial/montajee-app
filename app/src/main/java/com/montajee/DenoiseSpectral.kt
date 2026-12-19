@@ -18,11 +18,11 @@ import kotlin.math.sqrt
  *
  * كل قناة ليها حالتها. التأخير الكلي إطار واحد (1024 عينة، ~21 مللي ثانية عند 48 كيلو).
  */
-class DenoiseChannel(private val sampleRate: Int, strength: Float) {
+class DenoiseChannel(private val sampleRate: Int, strength: Float, fftSize: Int = 1024) {
 
     @Volatile var strength: Float = strength.coerceIn(0f, 1f)
 
-    private val n = 1024
+    private val n = fftSize.coerceIn(256, 4096)
     private val hop = n / 2
     private val bins = n / 2 + 1
     private val win = FloatArray(n) { (0.5 - 0.5 * cos(2.0 * PI * it / (n - 1))).toFloat() }
@@ -30,8 +30,8 @@ class DenoiseChannel(private val sampleRate: Int, strength: Float) {
     private val inBuf = FloatArray(n)
     private var inFill = 0
     private val acc = FloatArray(n)              // overlap-add
-    private val outQueue = ArrayDeque<Float>()
-    private var primed = false
+    private val outRing = FloatArray(hop)        // مخرج جاهز بدون أي تخصيص ذاكرة
+    private var outPos = hop
 
     private val noise = FloatArray(bins)
     private var noiseFrames = 0
@@ -84,9 +84,8 @@ class DenoiseChannel(private val sampleRate: Int, strength: Float) {
             frame()
             System.arraycopy(inBuf, hop, inBuf, 0, n - hop)
             inFill = hop
-            primed = true
         }
-        return if (outQueue.isNotEmpty()) outQueue.removeFirst() else 0f
+        return if (outPos < hop) outRing[outPos++] else 0f
     }
 
     private fun frame() {
@@ -123,8 +122,9 @@ class DenoiseChannel(private val sampleRate: Int, strength: Float) {
         // تصحيح مستوى إعادة التركيب: نافذة هان مرتين مع تداخل 50% بترفع المستوى 1.5 مرة
         for (i in 0 until n) {
             acc[i] += re[i] * win[i] * 1.3333f
-            if (i < hop) outQueue.addLast(acc[i])
+            if (i < hop) outRing[i] = acc[i]
         }
+        outPos = 0
         System.arraycopy(acc, hop, acc, 0, n - hop)
         java.util.Arrays.fill(acc, n - hop, n, 0f)
     }

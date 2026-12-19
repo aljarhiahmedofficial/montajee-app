@@ -212,6 +212,10 @@ fun FxPanel(fx: StudioFx, tick: Int, onChange: ((() -> Unit) -> Unit)) {
         LabeledSlider("قوة إزالة الضوضاء", fx.denoiseStrength * 100f, 0f..100f, 1f, { it.toInt().toString() }) { v ->
             onChange { fx.denoiseStrength = (v / 100f).coerceIn(0f, 1f) }
         }
+        SwitchRow("إزالة الضوضاء أثناء التسجيل (قد تسبب تقطيع)", fx.denoiseLive) { v ->
+            onChange { fx.denoiseLive = v }
+        }
+        InfoCard("مطفية افتراضيًا: أثناء التسجيل بتسمع نفسك بصدى ومؤثرات خفيفة بدون تقطيع، والتنظيف الكامل بيتطبق على الملف بعد التسجيل. لو شغلتها هنا بتشتغل بنسخة أخف أثناء التسجيل، ولو الجهاز اتأخر التطبيق بيطفّيها لوحده بدل ما الصوت يتقطع.")
     }
     SwitchRow("قطع الترددات الواطية", fx.hpfOn) { v -> onChange { fx.hpfOn = v } }
     if (fx.hpfOn) LabeledSlider("تردد القطع", fx.hpfHz, 40f..300f, 10f, { "${it.toInt()} هرتز" }) { v -> onChange { fx.hpfHz = v } }

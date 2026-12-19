@@ -20,6 +20,8 @@ class StudioFx {
     // تقليل الضوضاء
     var denoiseOn by mutableStateOf(false)
     var denoiseStrength by mutableStateOf(0.5f)
+    /** إزالة الضوضاء أثناء التسجيل نفسه (مطفية افتراضيًا لأنها قد تسبب تقطيع). */
+    var denoiseLive by mutableStateOf(false)
 
     // فلتر الترددات المنخفضة
     var hpfOn by mutableStateOf(false)
@@ -105,7 +107,7 @@ class StudioFx {
 
     fun copy(): StudioFx = StudioFx().also { d ->
         d.inputGainDb = inputGainDb; d.monitorOn = monitorOn; d.monitorLevel = monitorLevel
-        d.denoiseOn = denoiseOn; d.denoiseStrength = denoiseStrength
+        d.denoiseOn = denoiseOn; d.denoiseStrength = denoiseStrength; d.denoiseLive = denoiseLive
         d.hpfOn = hpfOn; d.hpfHz = hpfHz
         for (i in eq.indices) d.eq[i] = eq[i]
         d.compOn = compOn; d.compThreshold = compThreshold; d.compRatio = compRatio

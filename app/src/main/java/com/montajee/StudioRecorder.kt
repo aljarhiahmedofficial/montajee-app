@@ -79,6 +79,8 @@ class StudioRecorder : Service() {
     }
 
     private fun loop() {
+        // الصوت على ثريد بأولوية عالية، بعيد عن الواجهة والقرص.
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
         val dir = File(cacheDir, "work").apply { mkdirs() }
         var file = File(dir, "studio_${System.currentTimeMillis()}.wav")
         while (true) {
@@ -98,7 +100,7 @@ class StudioRecorder : Service() {
                 break
             }
             val rec = try {
-                AudioRecord(MediaRecorder.AudioSource.MIC, rate, inMask, enc, max(minRec, 8192))
+                AudioRecord(MediaRecorder.AudioSource.MIC, rate, inMask, enc, max(minRec * 2, 16384))
             } catch (e: Exception) { null }
             if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
                 Bus.studio.value = StudioUi.Failed("تعذّر فتح المايكروفون. قد يكون مستخدمًا في تطبيق آخر.")
@@ -111,7 +113,7 @@ class StudioRecorder : Service() {
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
                     )
                     .setAudioFormat(
                         AudioFormat.Builder()
@@ -119,14 +121,39 @@ class StudioRecorder : Service() {
                             .setSampleRate(rate)
                             .setChannelMask(outMask).build()
                     )
-                    .setBufferSizeInBytes(max(minTrk, 8192))
+                    // بافر أوسع للمونيتور عشان أي تعطّل لحظي ما يسمعش كقطع في الصوت
+                    .setBufferSizeInBytes(max(minTrk * 2, 16384))
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                     .build()
             } catch (e: Exception) { null }
-            val chain = LiveChain(fm.fx, rate, ch)
-            var totalBytes = 0L
+
+            // مسار المعاينة مخفف: المؤثرات الأساسية بس، وإزالة الضوضاء الطيفية بتتحسب بعد التسجيل
+            // على الملف نفسه، فالصوت ما بيتقطعش أثناء الكلام.
+            val chain = LiveChain(fm.fx, rate, ch, preview = true)
+
+            // كاتب الملف في ثريد منفصل: القرص ما بيوقفش الصوت ولا المونيتور.
+            val queue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(96)
+            val written = java.util.concurrent.atomic.AtomicLong(0)
+            val writer = thread {
+                try {
+                    RandomAccessFile(file, "rw").use { raf ->
+                        raf.write(ByteArray(44))
+                        while (true) {
+                            val chunk = queue.take()
+                            if (chunk.isEmpty()) break
+                            raf.write(chunk)
+                            written.addAndGet(chunk.size.toLong())
+                        }
+                        writeWavHeader(raf, rate, ch, bits, written.get())
+                    }
+                } catch (e: Exception) {
+                    CrashReporter.log(this, "studioWriter", e)
+                }
+            }
+
             var frames = 0L
+            var xruns = 0
             val peaks = ArrayList<Float>()
             val blockFrames = 512
             val floatBuf = FloatArray(blockFrames * ch)
@@ -134,69 +161,68 @@ class StudioRecorder : Service() {
             val wet = FloatArray(blockFrames * ch)
             val dry = FloatArray(blockFrames * ch)
             try {
-                RandomAccessFile(file, "rw").use { raf ->
-                    raf.write(ByteArray(44))
-                    rec.startRecording()
-                    try { track?.play() } catch (_: Exception) {}
-                    var lastPost = 0L
-                    var chunkPeak = 0f
-                    while (running) {
-                        val n = if (useFloat) rec.read(floatBuf, 0, floatBuf.size, AudioRecord.READ_BLOCKING)
-                                else rec.read(shortBuf, 0, shortBuf.size)
-                        if (n <= 0) continue
-                        for (i in 0 until n) {
-                            dry[i] = if (useFloat) floatBuf[i] else shortBuf[i] / 32768f
-                            wet[i] = dry[i]
-                        }
-                        val fr = n / ch
-                        chain.process(wet, fr)
-                        if (!paused) {
-                            // الخام على القرص (قبل المؤثرات) عشان المؤثرات تفضل قابلة للتغيير بعد التسجيل
-                            writePcm(raf, dry, n, bits, fm.inputTrim)
-                            totalBytes += n.toLong() * (bits / 8)
-                            frames += fr
-                            if (fm.fx.monitorOn && track != null) {
-                                val m = fm.fx.monitorLevel.coerceIn(0f, 1f)
-                                for (i in 0 until n) wet[i] *= m
-                                try { track.write(wet, 0, n, AudioTrack.WRITE_BLOCKING) } catch (_: Exception) {}
-                            }
-                            for (i in 0 until n) { val a = abs(wet[i]); if (a > chunkPeak) chunkPeak = a }
-                        }
-                        val now = System.currentTimeMillis()
-                        if (now - lastPost > 70) {
-                            lastPost = now
-                            peaks.add(chunkPeak); chunkPeak = 0f
-                            while (peaks.size > 600) peaks.removeAt(0)
-                            Bus.studio.value = StudioUi.Recording(
-                                elapsedMs = frames * 1000L / rate,
-                                level = chunkPeak,
-                                paused = paused,
-                                peaks = peaks.toFloatArray(),
-                                latencyMs = estimateLatency(minRec, minTrk, ch),
-                            )
-                        }
+                rec.startRecording()
+                try { track?.play() } catch (_: Exception) {}
+                var lastPost = 0L
+                var chunkPeak = 0f
+                while (running) {
+                    val n = if (useFloat) rec.read(floatBuf, 0, floatBuf.size, AudioRecord.READ_BLOCKING)
+                            else rec.read(shortBuf, 0, shortBuf.size)
+                    if (n <= 0) continue
+                    for (i in 0 until n) {
+                        dry[i] = if (useFloat) floatBuf[i] else shortBuf[i] / 32768f
+                        wet[i] = dry[i]
                     }
-                    try { rec.stop() } catch (_: Exception) {}
-                    writeWavHeader(raf, rate, ch, bits, totalBytes)
+                    val fr = n / ch
+                    chain.process(wet, fr)
+                    if (!paused) {
+                        // الخام (قبل المؤثرات) للقرص عشان المؤثرات تفضل قابلة للتغيير بعد التسجيل
+                        val chunk = pcmBytes(dry, n, bits, fm.inputTrim)
+                        if (!queue.offer(chunk)) xruns++   // القرص اتأخر: منرميش الصوت، بنعدّها
+                        frames += fr
+                        if (fm.fx.monitorOn && track != null) {
+                            val m = fm.fx.monitorLevel.coerceIn(0f, 1f)
+                            for (i in 0 until n) wet[i] *= m
+                            try { track.write(wet, 0, n, AudioTrack.WRITE_BLOCKING) } catch (_: Exception) {}
+                        }
+                        for (i in 0 until n) { val a = abs(wet[i]); if (a > chunkPeak) chunkPeak = a }
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastPost > 70) {
+                        lastPost = now
+                        peaks.add(chunkPeak); chunkPeak = 0f
+                        while (peaks.size > 600) peaks.removeAt(0)
+                        Bus.studio.value = StudioUi.Recording(
+                            elapsedMs = frames * 1000L / rate,
+                            level = chunkPeak,
+                            paused = paused,
+                            peaks = peaks.toFloatArray(),
+                            latencyMs = estimateLatency(minRec, minTrk, ch),
+                        )
+                    }
                 }
-                if (restartRequested) {
-                    try { file.delete() } catch (_: Exception) {}
-                    restartRequested = false
-                    paused = false
-                    running = true
-                    file = File(dir, "studio_${System.currentTimeMillis()}.wav")
-                    continue
-                }
-                Bus.studio.value = if (totalBytes > 0)
-                    StudioUi.Done(file.absolutePath, frames * 1000L / rate)
-                else StudioUi.Failed("لم يُسجَّل أي صوت.")
+                try { rec.stop() } catch (_: Exception) {}
             } catch (e: Exception) {
                 CrashReporter.log(this, "studioRec", e)
                 Bus.studio.value = StudioUi.Failed("تعذّر التسجيل (${e.javaClass.simpleName}).")
             } finally {
                 try { rec.release() } catch (_: Exception) {}
                 try { track?.stop(); track?.release() } catch (_: Exception) {}
+                try { queue.offer(ByteArray(0)) } catch (_: Exception) {}
+                try { writer.join(3000) } catch (_: Exception) {}
             }
+            if (xruns > 0) CrashReporter.log(this, "studioXruns", Exception("xruns=$xruns"))
+            if (restartRequested) {
+                try { file.delete() } catch (_: Exception) {}
+                restartRequested = false
+                paused = false
+                running = true
+                file = File(dir, "studio_${System.currentTimeMillis()}.wav")
+                continue
+            }
+            Bus.studio.value = if (written.get() > 0)
+                StudioUi.Done(file.absolutePath, frames * 1000L / rate)
+            else StudioUi.Failed("لم يُسجَّل أي صوت.")
             break
         }
         running = false
@@ -204,29 +230,29 @@ class StudioRecorder : Service() {
         stopSelf()
     }
 
-    /** يكتب عينات PCM بالمعدل المطلوب: 16 بت أو 24 بت (من قيم float). */
-    private fun writePcm(raf: RandomAccessFile, data: FloatArray, n: Int, bits: Int, trim: Float) {
-        val bytes = ByteArray(n * (bits / 8))
-        if (bits == 24) {
-            var o = 0
+    /** يحوّل عينات float لبايتات PCM 16 أو 24 بت (بدون أي تخصيص زيادة عن اللازم). */
+    private fun pcmBytes(data: FloatArray, n: Int, bits: Int, trim: Float): ByteArray {
+        val step = if (bits == 24) 3 else 2
+        val bytes = ByteArray(n * step)
+        var o = 0
+        if (step == 3) {
             for (i in 0 until n) {
                 val v = (data[i] * trim).coerceIn(-1f, 1f)
-                val s = (v * 8388607f).toInt()
-                bytes[o] = (s and 0xff).toByte()
-                bytes[o + 1] = ((s shr 8) and 0xff).toByte()
-                bytes[o + 2] = ((s shr 16) and 0xff).toByte()
+                val smp = (v * 8388607f).toInt()
+                bytes[o] = (smp and 0xff).toByte()
+                bytes[o + 1] = ((smp shr 8) and 0xff).toByte()
+                bytes[o + 2] = ((smp shr 16) and 0xff).toByte()
                 o += 3
             }
         } else {
-            var o = 0
             for (i in 0 until n) {
-                val s = (data[i] * trim * 32767f).toInt().coerceIn(-32768, 32767)
-                bytes[o] = (s and 0xff).toByte()
-                bytes[o + 1] = ((s shr 8) and 0xff).toByte()
+                val smp = (data[i] * trim * 32767f).toInt().coerceIn(-32768, 32767)
+                bytes[o] = (smp and 0xff).toByte()
+                bytes[o + 1] = ((smp shr 8) and 0xff).toByte()
                 o += 2
             }
         }
-        raf.write(bytes)
+        return bytes
     }
 
     private fun writeWavHeader(raf: RandomAccessFile, rate: Int, ch: Int, bits: Int, dataBytes: Long) {
