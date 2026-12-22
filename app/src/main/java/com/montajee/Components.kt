@@ -59,13 +59,19 @@ import kotlin.math.roundToInt
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
 
+private val nameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
 fun displayName(ctx: Context, uri: Uri): String {
     if (uri.scheme == "file") return uri.lastPathSegment ?: "ملف"
-    return try {
+    // كاش بسيط: استعلام المزوّد بيتعمل مرة واحدة لكل ملف بدل كل إعادة رسم.
+    nameCache[uri.toString()]?.let { return it }
+    val n = try {
         ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: "ملف"
     } catch (e: Exception) { "ملف" }
+    nameCache[uri.toString()] = n
+    return n
 }
 
 fun fmtTime(ms: Long): String {

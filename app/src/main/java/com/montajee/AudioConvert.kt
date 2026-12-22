@@ -78,8 +78,16 @@ object AudioConvert {
             val info = MediaCodec.BufferInfo()
             var sawInputEos = false
             var sawOutputEos = false
+            // حماية من التعليق: لو مفيش تقدم خالص، بنوقف برسالة واضحة بدل ما الشاشة تفضل معلقة.
+            val started = System.currentTimeMillis()
+            val maxTotalMs = if (durUs > 0) (durUs / 1000) * 4 + 60_000 else 180_000
+            var lastProgressAt = started
+            var lastPct = -1
             while (!sawOutputEos) {
                 if (cancelled()) error("أُلغي التحويل.")
+                val now = System.currentTimeMillis()
+                if (now - started > maxTotalMs) error("التحويل واقف من غير سبب واضح. جرّب صيغة تانية أو ملف أقصر.")
+                if (now - lastProgressAt > 20_000) error("الملف ده مش مدعوم أو الكوديك مش قادر يقراه. جرّب ملف تاني.")
                 if (!sawInputEos) {
                     val inIdx = dec.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
@@ -105,7 +113,10 @@ object AudioConvert {
                         sh.get(pcm)
                         val converted = mixer.process(pcm, pcm.size)
                         if (converted.isNotEmpty()) sink.write(converted, converted.size)
-                        if (durUs > 0) onProgress(((info.presentationTimeUs * 100) / durUs).toInt().coerceIn(0, 99))
+                        if (durUs > 0) {
+                            val pct = ((info.presentationTimeUs * 100) / durUs).toInt().coerceIn(0, 99)
+                            if (pct != lastPct) { lastPct = pct; lastProgressAt = System.currentTimeMillis(); onProgress(pct) }
+                        } else lastProgressAt = System.currentTimeMillis()
                     }
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) sawOutputEos = true
                     dec.releaseOutputBuffer(outIdx, false)

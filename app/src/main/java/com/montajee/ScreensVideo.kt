@@ -257,14 +257,69 @@ fun DenoisePanel(vm: AppVm, p: DenoiseParams) {
     }
 }
 
+/** إعدادات استخراج الصوت: بتتحفظ كافتراضي بعد كل تغيير. */
+data class ExtractSetup(
+    val format: String = "m4a",
+    val bitrateKbps: Int = 192,
+    val sampleRate: Int = 44100,
+) {
+    fun spoken(): String {
+        val f = when (format) { "mp3" -> "MP3"; "wav" -> "WAV غير مضغوط"; else -> "M4A" }
+        return if (format == "wav") "$f، ${sampleRate / 1000} كيلوهرتز"
+               else "$f، $bitrateKbps كيلوبت في الثانية، ${sampleRate / 1000} كيلوهرتز"
+    }
+}
+
+object ExtractPrefs {
+    private const val PREFS = "montajee"
+    fun load(ctx: android.content.Context): ExtractSetup = try {
+        val p = ctx.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        ExtractSetup(
+            format = p.getString("ext_format", "m4a") ?: "m4a",
+            bitrateKbps = p.getInt("ext_bitrate", 192),
+            sampleRate = p.getInt("ext_rate", 44100),
+        )
+    } catch (_: Throwable) { ExtractSetup() }
+
+    fun save(ctx: android.content.Context, s: ExtractSetup) {
+        try {
+            ctx.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+                .putString("ext_format", s.format)
+                .putInt("ext_bitrate", s.bitrateKbps)
+                .putInt("ext_rate", s.sampleRate).apply()
+        } catch (_: Throwable) { }
+    }
+}
+
 @Composable
 fun ExtractAudioScreen(vm: AppVm) {
     val ctx = LocalContext.current
+    var setup by remember { androidx.compose.runtime.mutableStateOf(ExtractPrefs.load(ctx)) }
+    fun upd(s: ExtractSetup) { setup = s; ExtractPrefs.save(ctx, s) }
     Page("استخراج الصوت من الفيديو", { vm.pop() }) {
         VideoInput(vm)
-        InfoCard("الصيغة M4A. يُحفظ في Music/Montajee.")
+        InfoCard("الصيغة المختارة: ${setup.spoken()}. يُحفظ في Music/Montajee.")
+        ChoiceGroup("صيغة الصوت", listOf("mp3", "m4a", "wav"), setup.format, {
+            when (it) { "mp3" -> "MP3، بيشتغل في أي حاجة"; "wav" -> "WAV، جودة كاملة وحجم أكبر"; else -> "M4A، أصغر حجم بنفس الجودة" }
+        }) { f -> upd(setup.copy(format = f)) }
+        if (setup.format != "wav") {
+            ChoiceGroup(
+                "معدل البت", listOf(64, 96, 128, 192, 256), setup.bitrateKbps,
+                { "$it كيلوبت في الثانية" + if (it >= 192) "، جودة عالية" else if (it <= 96) "، حجم صغير" else "" },
+            ) { b -> upd(setup.copy(bitrateKbps = b)) }
+        }
+        ChoiceGroup(
+            "معدل العينة", listOf(44100, 48000), setup.sampleRate,
+            { if (it == 44100) "٤٤٫١ كيلوهرتز، المعتاد" else "٤٨ كيلوهرتز، أعلى دقة" },
+        ) { r -> upd(setup.copy(sampleRate = r)) }
         PrimaryButton("بدء استخراج الصوت", enabled = vm.video != null) {
-            startJob(vm, ctx, Job.AudioCut(vm.video!!, null), Screen.ExtractAudio)
+            val p = ConvertParams(
+                setup.format,
+                if (setup.format == "wav") 1411 else setup.bitrateKbps,
+                setup.sampleRate,
+                false,
+            )
+            startJob(vm, ctx, Job.ConvertAudio(vm.video!!, p, "Montajee"), Screen.ExtractAudio)
         }
     }
 }
