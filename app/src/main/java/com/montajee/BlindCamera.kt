@@ -117,6 +117,8 @@ class BlindCameraEngine(
     private val onStatus: (String) -> Unit,
     private val onShot: (String, Uri?) -> Unit,
     private val onRecording: (Boolean) -> Unit = {},
+    /** بيتنادى لو الكاميرا مش متاحة، عشان الشاشة تعرض رسالة وزرار «حاول تاني» من غير كراش. */
+    private val onCameraFailed: (String) -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val analysisExecutor = Executors.newSingleThreadExecutor()
@@ -151,6 +153,9 @@ class BlindCameraEngine(
     private var sttNextAt = 0L
     private var sttFallback = false
     private var sttUnavailable = false
+    /** آخر سبب فشل للكاميرا، وبيتعرض في الشاشة مع زرار «حاول تاني». */
+    @Volatile var cameraError: String? = null
+        private set
 
     private val faceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
@@ -215,6 +220,16 @@ class BlindCameraEngine(
                     else -> ImageCapture.FLASH_MODE_AUTO
                 }
                 p.unbindAll()
+                // لازم نتأكد إن فيه كاميرا فعلية قبل الربط، وإلا CameraX بيرمي IllegalArgumentException
+                // («No available camera can be found») والتطبيق بيقع على أجهزة زي OPPO A16.
+                val sel = pickSelector(p)
+                if (sel == null) {
+                    cameraError = "مفيش كاميرا متاحة على الجهاز، أو في تطبيق تاني شغّال بيها."
+                    speak("مفيش كاميرا متاحة على الجهاز، أو في تطبيق تاني شغّال بيها. اقفل التطبيقات التانية وجرب تاني.", flush = true)
+                    status("مفيش كاميرا متاحة")
+                    main.post { try { onCameraFailed(cameraError!!) } catch (_: Throwable) { } }
+                    return@addListener
+                }
                 val video = if (setup.mode == "video") {
                     val q = qualityFor(setup.videoW, setup.videoH)
                     val rec = Recorder.Builder()
@@ -227,8 +242,22 @@ class BlindCameraEngine(
                     }
                     vcb.build()
                 } else null
-                val cam = if (video != null) p.bindToLifecycle(owner, selector(), pv, video, an)
-                          else p.bindToLifecycle(owner, selector(), pv, cap, an)
+                val cam = try {
+                    if (video != null) p.bindToLifecycle(owner, sel, pv, video, an)
+                    else p.bindToLifecycle(owner, sel, pv, cap, an)
+                } catch (e: IllegalArgumentException) {
+                    // الكاميرا اتشغلت من تطبيق تاني أو اتسحبت في اللحظة الأخيرة
+                    cameraError = "الكاميرا مستخدمة في تطبيق تاني، اقفله وجرب تاني."
+                    speak("الكاميرا مستخدمة في تطبيق تاني، اقفله وجرب تاني.", flush = true)
+                    status("الكاميرا مستخدمة")
+                    main.post { try { onCameraFailed(cameraError!!) } catch (_: Throwable) { } }
+                    return@addListener
+                } catch (e: androidx.camera.core.CameraUnavailableException) {
+                    cameraError = "الكاميرا مش متاحة دلوقتي. اقفل أي تطبيق بيستخدمها وجرب تاني."
+                    speak(cameraError!!, flush = true)
+                    main.post { try { onCameraFailed(cameraError!!) } catch (_: Throwable) { } }
+                    return@addListener
+                }
                 videoCapture = video
                 camera = cam
                 if (setup.mode == "video" && setup.flash == "on") {
@@ -240,8 +269,11 @@ class BlindCameraEngine(
                 status(if (front) "الكاميرا الأمامية شغالة" else "الكاميرا الخلفية شغالة")
             } catch (t: Throwable) {
                 CrashReporter.log(ctx, "blindCamera:bind", t)
-                speak("مش قادر أشغّل الكاميرا. اقفل الشاشة وافتحها تاني، أو أعد تشغيل التطبيق.", flush = true)
+                cameraError = if (t is IllegalArgumentException) "مفيش كاميرا متاحة على الجهاز، أو في تطبيق تاني شغّال بيها."
+                              else "مش قادر أشغّل الكاميرا. اقفل الشاشة وافتحها تاني، أو أعد تشغيل التطبيق."
+                speak(cameraError!!, flush = true)
                 status("تعذّر تشغيل الكاميرا")
+                main.post { try { onCameraFailed(cameraError!!) } catch (_: Throwable) { } }
             }
         }, ContextCompat.getMainExecutor(ctx))
     }
@@ -256,6 +288,33 @@ class BlindCameraEngine(
 
     private fun selector(): CameraSelector =
         if (setup.camera == "back") CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+
+    /** كاميرا مضمونة: الاتجاه المختار، وبعده التاني، وبعده أي كاميرا موجودة. */
+    private fun pickSelector(p: ProcessCameraProvider): CameraSelector? {
+        val wanted = selector()
+        val other = if (setup.camera == "back") CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        val candidates = ArrayList<CameraSelector>()
+        candidates.add(wanted)
+        candidates.add(other)
+        candidates.add(CameraSelector.DEFAULT_BACK_CAMERA)
+        candidates.add(CameraSelector.DEFAULT_FRONT_CAMERA)
+        for (c in candidates) {
+            try { if (p.hasCamera(c)) return c } catch (_: Throwable) { }
+        }
+        // آخر حل: أي كاميرا متاحة على الجهاز
+        return try {
+            val info = p.availableCameraInfos.firstOrNull() ?: return null
+            CameraSelector.Builder().addCameraFilter { listOf(info) }.build()
+        } catch (_: Throwable) { null }
+    }
+
+    /** يعيد المحاولة بعد ما المستخدم يقفل التطبيق اللي شاغل الكاميرا. */
+    fun retryCamera() {
+        cameraError = null
+        status("بحاول أشغّل الكاميرا تاني")
+        try { provider?.unbindAll() } catch (_: Throwable) { }
+        bindCamera()
+    }
 
     fun switchCamera() {
         if (recording != null) {
@@ -848,6 +907,7 @@ private fun CameraSurface(activity: ComponentActivity) {
     var shotName by remember { mutableStateOf("") }
     var frontCamera by remember { mutableStateOf(setup.camera != "back") }
     var recording by remember { mutableStateOf(false) }
+    var camErr by remember { mutableStateOf("") }
     val holder = remember { arrayOfNulls<BlindCameraEngine>(1) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -867,6 +927,7 @@ private fun CameraSurface(activity: ComponentActivity) {
                         onStatus = { msg -> status = msg },
                         onShot = { name, _ -> shotName = name },
                         onRecording = { rec -> recording = rec },
+                        onCameraFailed = { msg -> camErr = msg },
                     )
                     holder[0] = e
                     e.start(surfaceProvider)
@@ -895,6 +956,14 @@ private fun CameraSurface(activity: ComponentActivity) {
                 )
                 if (shotName.isNotEmpty()) {
                     Text("آخر صورة: $shotName", style = MaterialTheme.typography.bodySmall, color = Color(0xFFB9E4C9))
+                }
+                if (camErr.isNotEmpty()) {
+                    Text(camErr, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFFFB4AB),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+                    BigDarkButton("حاول تاني", Modifier.fillMaxWidth()) {
+                        camErr = ""
+                        try { holder[0]?.retryCamera() } catch (_: Throwable) { }
+                    }
                 }
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
