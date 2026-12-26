@@ -19,8 +19,8 @@ android {
         applicationId = "com.montajee"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "2.2"
+        versionCode = 39
+        versionName = "2.3"
         // نماذج ML Kit المدمجة بتيجي لكل معمارية، والتطبيق مش محتاج غير ARM (32 و64).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

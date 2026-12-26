@@ -131,6 +131,7 @@ fun HomeScreen(vm: AppVm) {
         SectionCard("منتج الفيديو") { vm.push(Screen.VideoSection) }
         SectionCard("منتج الصوت") { vm.push(Screen.AudioSection) }
         SectionCard("تسجيل الشاشة", "تسجيل شاشة الموبايل بالصوت وحفظه في الأفلام") { vm.push(Screen.ScreenRecord) }
+        SectionCard("تسجيل الصوت الداخلي", "تسجيل صوت الجهاز من غير فيديو") { vm.push(Screen.InternalAudio) }
         SectionCard("كاميرا الكفيف", "توجيه صوتي للتصوير بدون شاشة") { vm.push(Screen.BlindCamera) }
         SectionCard("المشاريع") { vm.push(Screen.Projects) }
         SectionCard("الإعدادات") { vm.push(Screen.Settings) }

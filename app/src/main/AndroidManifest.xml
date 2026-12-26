@@ -66,6 +66,10 @@
             </intent-filter>
         </service>
         <service
+            android:name=".InternalAudioService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <service
             android:name=".ScreenRecordService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />

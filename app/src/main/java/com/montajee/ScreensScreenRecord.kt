@@ -213,3 +213,81 @@ fun ScreenRecordScreen(vm: AppVm) {
         }
     }
 }
+
+@Composable
+fun InternalAudioScreen(vm: AppVm) {
+    val ctx = LocalContext.current
+    var o by remember { mutableStateOf(InternalAudioPrefs.load(ctx)) }
+    fun upd(x: InternalAudioOptions) { o = x; InternalAudioPrefs.save(ctx, x) }
+    var counting by remember { mutableIntStateOf(0) }
+    var tick by remember { mutableIntStateOf(0) }
+    val speaker = remember { BlindSpeaker(ctx) }
+    DisposableEffect(Unit) { onDispose { try { speaker.close() } catch (_: Throwable) { } } }
+    LaunchedEffect(Unit) { while (true) { tick++; delay(1000) } }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val data = res.data
+        if (res.resultCode == Activity.RESULT_OK && data != null) {
+            val i = Intent(ctx, InternalAudioService::class.java).apply {
+                action = InternalAudioService.ACTION_START
+                putExtra("code", res.resultCode); putExtra("data", data)
+                putExtra("format", o.format); putExtra("bitrate", o.bitrateKbps)
+                putExtra("rate", o.sampleRate); putExtra("mic", o.micToo)
+            }
+            androidx.core.content.ContextCompat.startForegroundService(ctx, i)
+        } else speaker.say("التسجيل ما بدأش لأن إذن تسجيل الصوت مرفوض", true)
+    }
+    Page("تسجيل الصوت الداخلي", { vm.pop() }) {
+        InfoCard("بيسجل صوت الجهاز اللي شغال (محاضرة، فيديو، أغنية) من غير فيديو. الإعداد: ${o.spoken()}.")
+        ChoiceGroup("الصيغة", listOf("m4a", "wav"), o.format, {
+            if (it == "wav") "WAV، جودة كاملة وحجم أكبر" else "M4A، حجم أصغر"
+        }) { f -> upd(o.copy(format = f)) }
+        if (o.format != "wav") {
+            ChoiceGroup("معدل البت", listOf(64, 96, 128, 192, 256), o.bitrateKbps, { "$it كيلوبت في الثانية" }) { b -> upd(o.copy(bitrateKbps = b)) }
+        }
+        ChoiceGroup("معدل العينة", listOf(44100, 48000), o.sampleRate, {
+            if (it == 44100) "٤٤٫١ كيلوهرتز" else "٤٨ كيلوهرتز"
+        }) { r -> upd(o.copy(sampleRate = r)) }
+        ChoiceGroup("عد تنازلي قبل البدء", listOf(0, 3, 5, 10), o.countdown, {
+            if (it == 0) "مقفول، يبدأ على طول" else "$it ثواني، بيظهر ويتقال بالصوت"
+        }) { c -> upd(o.copy(countdown = c)) }
+        InfoCard("مهم: تطبيقات كتير بتمنع تسجيل صوتها، وساعتها التطبيق هيقولك «التطبيق اللي شغال مش بيسمح بتسجيل صوته» بعد ٣ ثواني.")
+        if (InternalAudioService.active) {
+            val secs = InternalAudioService.elapsedMs() / 1000
+            Text("جارٍ التسجيل: ${secs / 60}:${"%02d".format(secs % 60)}" + if (InternalAudioService.paused) " (متوقف مؤقتًا)" else "",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            PrimaryButton(if (InternalAudioService.paused) "استكمال التسجيل" else "إيقاف مؤقت") {
+                val a = if (InternalAudioService.paused) InternalAudioService.ACTION_RESUME else InternalAudioService.ACTION_PAUSE
+                ctx.startService(Intent(ctx, InternalAudioService::class.java).setAction(a))
+            }
+            PrimaryButton("إيقاف التسجيل وحفظه") {
+                ctx.startService(Intent(ctx, InternalAudioService::class.java).setAction(InternalAudioService.ACTION_STOP))
+            }
+        } else {
+            if (counting > 0) {
+                Text("$counting", style = MaterialTheme.typography.displayLarge,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
+                Text("هيبدأ التسجيل بعد $counting ثانية", style = MaterialTheme.typography.headlineSmall)
+            } else {
+                PrimaryButton("ابدأ تسجيل الصوت الداخلي") {
+                    if (o.countdown <= 0) {
+                        val mgr = ctx.getSystemService(android.media.projection.MediaProjectionManager::class.java)
+                        launcher.launch(mgr.createScreenCaptureIntent())
+                    } else counting = o.countdown
+                }
+            }
+            InfoCard("الملف بيتحفظ في Music/Montajee. محتاج توافق على إذن تسجيل الشاشة لأن أندرويد بيستخدمه لتسجيل صوت الجهاز.")
+        }
+    }
+    LaunchedEffect(counting) {
+        if (counting > 0) {
+            speaker.say("$counting", true)
+            delay(1000)
+            counting -= 1
+            if (counting == 0) {
+                val mgr = ctx.getSystemService(android.media.projection.MediaProjectionManager::class.java)
+                launcher.launch(mgr.createScreenCaptureIntent())
+            }
+        }
+    }
+}

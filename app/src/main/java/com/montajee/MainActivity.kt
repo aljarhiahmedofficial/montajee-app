@@ -87,6 +87,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.EchoRange -> "صدى على جزء من الصوت"
         Screen.FxRegions -> "مؤثرات صوتية على مناطق من الفيديو"
         Screen.ScreenRecord -> "تسجيل الشاشة"
+        Screen.InternalAudio -> "تسجيل الصوت الداخلي"
         Screen.ImageToVideoSetup -> "صوت إلى فيديو"
         Screen.Progress -> "المعالجة"
         Screen.VideoPreview -> "معاينة الفيديو"
@@ -134,6 +135,7 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.EchoRange -> EchoRangeScreen(vm)
         Screen.FxRegions -> FxRegionsScreen(vm)
         Screen.ScreenRecord -> ScreenRecordScreen(vm)
+        Screen.InternalAudio -> InternalAudioScreen(vm)
         Screen.ImageToVideoSetup -> ImageToVideoScreen(vm)
         Screen.Progress -> ProgressScreen(vm, activity)
         Screen.VideoPreview -> VideoPreviewScreen(vm)
