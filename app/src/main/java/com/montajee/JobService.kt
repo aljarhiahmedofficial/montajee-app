@@ -965,6 +965,8 @@ class JobService : Service() {
                     toSave = out
                 }
                 val ext = toSave.extension.ifEmpty { "m4a" }
+                // البيانات اللي المستخدم كتبها بتتكتب جوه الملف نفسه (MP3)
+                try { AudioTags.write(toSave, ext, j.title, j.artist, j.album) } catch (_: Throwable) { }
                 val mime = when (ext) { "wav" -> "audio/x-wav"; "m4a", "mp4" -> "audio/mp4"; else -> "audio/mpeg" }
                 val name = j.displayName.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().ifEmpty { "Montajee" } +
                     "_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + "." + ext

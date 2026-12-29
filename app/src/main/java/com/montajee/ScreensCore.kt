@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -326,26 +327,32 @@ fun AudioExportScreen(vm: AppVm) {
         } else {
             androidx.compose.material3.OutlinedTextField(
                 title, { title = it }, label = { Text("اسم الملف") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = "اسم الملف، بيتكتب جوه الملف نفسه كعنوان. القيمة الحالية: ${title.ifBlank { "فاضي" }}"
+                }, singleLine = true,
             )
             androidx.compose.material3.OutlinedTextField(
                 artist, { artist = it }, label = { Text("اسم الفنان (اختياري)") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = "اسم الفنان، بيتكتب جوه الملف. القيمة الحالية: ${artist.ifBlank { "فاضي" }}"
+                }, singleLine = true,
             )
             androidx.compose.material3.OutlinedTextField(
                 album, { album = it }, label = { Text("الألبوم أو التفاصيل (اختياري)") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = "الألبوم أو التفاصيل، بيتكتب جوه الملف. القيمة الحالية: ${album.ifBlank { "فاضي" }}"
+                }, singleLine = true,
             )
             ChoiceGroup("الصيغة", formats, format, { it.uppercase() }) { format = it }
             if (format != "wav") ChoiceGroup("الجودة", bitrates, bitrate, { "$it كيلوبت/ثانية" }) { bitrate = it }
-            InfoCard("يُحفظ في Music/Montajee.")
+            InfoCard("البيانات اللي بتكتبها هنا بتتكتب جوه ملف MP3 نفسه (عنوان وفنان وألبوم)، مش في اسم الملف بس. يُحفظ في Music/Montajee.")
             PrimaryButton("حفظ نهائي") {
                 val same = path.endsWith("." + format)
                 val params = if (same) null else ConvertParams(format, if (format == "wav") 1411 else bitrate, 44100, false)
                 val base = title.trim().ifEmpty { "منتاجي" }
                 val withArtist = if (artist.isBlank()) base else "${artist.trim()} - $base"
                 val full = if (album.isBlank()) withArtist else "$withArtist (${album.trim()})"
-                startJob(vm, ctx, Job.SaveAudio(path, full, params), Screen.AudioExport)
+                startJob(vm, ctx, Job.SaveAudio(path, full, params, title.trim(), artist.trim(), album.trim()), Screen.AudioExport)
             }
         }
     }
