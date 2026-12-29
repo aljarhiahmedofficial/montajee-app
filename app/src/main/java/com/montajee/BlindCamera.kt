@@ -329,12 +329,20 @@ class BlindCameraEngine(
 
     // ---------- الكلام ----------
 
+    /** بنسكّت قارئ الشاشة نفسه (Jieshuo) وقت التصوير عشان صوته ما يتسجلش في الفيديو. */
+    private fun hushNarrator() {
+        try {
+            val am = ctx.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+            am?.interrupt()
+        } catch (_: Throwable) { }
+    }
+
     /** أثناء تصوير الفيديو بنسكت تمامًا (إلا لو المستخدم شغّل التوجيه بنفسه) عشان صوت التطبيق ما يتسجلش. */
     private fun quietNow(): Boolean = setup.mode == "video" && recording != null && !setup.videoGuide
 
     private fun speak(text: String, flush: Boolean = false) {
         if (text.isBlank()) return
-        if (quietNow()) { status(text); return }
+        if (quietNow()) { status(text); hushNarrator(); return }
         speakUntil = System.currentTimeMillis() + 900L + text.length * 70L
         if (flush) stopListening()
         speaker.say(text, flush)
@@ -610,9 +618,10 @@ class BlindCameraEngine(
                 when (event) {
                     is VideoRecordEvent.Start -> {
                         main.post { try { onRecording(true) } catch (_: Throwable) { } }
-                        // إعلان واحد بس عند البدء، وبعد كده سكوت كامل أثناء التصوير.
+                        // إعلان واحد بس عند البدء، وبعد كده سكوت كامل (التطبيق وقارئ الشاشة) أثناء التصوير.
                         main.post { try { onStatus("بدأ التصوير") } catch (_: Throwable) { } }
                         speaker.say("بدأ التصوير.", true)
+                        if (!setup.videoGuide) main.postDelayed({ hushNarrator() }, 1200)
                         startTicker()
                         // لو التعرّف الصوتي كان فشل قبل بدء التسجيل، بنطمّن المستخدم بالبديل.
                         if (sttFallback) main.postDelayed({
@@ -831,6 +840,11 @@ class BlindCameraEngine(
     }
 }
 
+/** خطاف لأزرار الصوت: الشاشة بتسجله وهو شغال، والنشاط الرئيسي بينده عليه. */
+object CameraKeys {
+    @Volatile var onVolume: (() -> Unit)? = null
+}
+
 /** كلام عربي بسيط فوق محرك الصوت الموجود على الجهاز، مع طابور ومستمع لايقاف/استكمال التعرّف. */
 class BlindSpeaker(ctx: Context) {
     private var tts: TextToSpeech? = null
@@ -857,8 +871,7 @@ class BlindSpeaker(ctx: Context) {
                                 r = t.setLanguage(Locale("ar"))
                                 if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) arabic = false
                             }
-                            t.setSpeechRate(0.95f)
-                            t.setPitch(1.0f)
+                            // بنسيب معدل الكلام والنبرة زي ما المستخدم ظابطهم في محرك الصوت بتاعه
                             ready = true
                             synchronized(queued) {
                                 val copy = ArrayList(queued)
@@ -968,8 +981,12 @@ private fun CameraSurface(activity: ComponentActivity) {
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    if (setup.mode == "video") "دوس في أي مكان عشان تبدأ أو توقف التصوير، أو قول «ابدأ» و«قف»."
-                    else "دوس في أي مكان على الشاشة عشان تصور، أو قول «صور».",
+                    when {
+                        setup.mode == "video" && setup.startBy == "volume" -> "دوس زر الصوت فوق أو تحت عشان تبدأ أو توقف التصوير، أو دوس على الشاشة."
+                        setup.mode == "video" -> "دوس في أي مكان عشان تبدأ أو توقف التصوير، أو قول «ابدأ» و«قف»."
+                        setup.startBy == "volume" -> "دوس زر الصوت فوق أو تحت عشان تصور، أو دوس على الشاشة."
+                        else -> "دوس في أي مكان على الشاشة عشان تصور، أو قول «صور»."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White,
                     textAlign = TextAlign.Center,
@@ -992,7 +1009,13 @@ private fun CameraSurface(activity: ComponentActivity) {
         }
     }
     DisposableEffect(Unit) {
-        onDispose { try { holder[0]?.stop() } catch (_: Throwable) { } }
+        if (setup.startBy == "volume") {
+            CameraKeys.onVolume = { try { holder[0]?.capture() } catch (_: Throwable) { } }
+        }
+        onDispose {
+            CameraKeys.onVolume = null
+            try { holder[0]?.stop() } catch (_: Throwable) { }
+        }
     }
 }
 

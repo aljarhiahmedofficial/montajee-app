@@ -30,13 +30,13 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun VideoInput(vm: AppVm) {
-    val pick = rememberPicker(arrayOf("video/*")) { u, n -> vm.video = u; vm.videoName = n }
+    val pick = rememberPicker(arrayOf("video/*", "*/*")) { u, n -> vm.video = u; vm.videoName = n }
     PickRow("الفيديو", vm.videoName, if (vm.video == null) "اختيار فيديو" else "تغيير الفيديو", pick)
 }
 
 @Composable
 fun AudioInput(vm: AppVm) {
-    val pick = rememberPicker(arrayOf("audio/*")) { u, n -> vm.audio = u; vm.audioName = n }
+    val pick = rememberPicker(arrayOf("audio/*", "*/*")) { u, n -> vm.audio = u; vm.audioName = n }
     PickRow("الملف الصوتي", vm.audioName, if (vm.audio == null) "اختيار ملف صوتي" else "تغيير الملف الصوتي", pick)
 }
 
@@ -297,7 +297,10 @@ fun ExtractAudioScreen(vm: AppVm) {
     var setup by remember { androidx.compose.runtime.mutableStateOf(ExtractPrefs.load(ctx)) }
     fun upd(s: ExtractSetup) { setup = s; ExtractPrefs.save(ctx, s) }
     Page("استخراج الصوت من الفيديو", { vm.pop() }) {
-        VideoInput(vm)
+        // بنقبل أي ملف فيه صوت: فيديو بأي صيغة، أو ملف صوتي
+        val pickAny = rememberPicker(arrayOf("video/*", "audio/*", "*/*")) { u, n -> vm.video = u; vm.videoName = n }
+        PickRow("الملف", vm.videoName, if (vm.video == null) "اختيار فيديو أو ملف صوتي" else "تغيير الملف", pickAny)
+        InfoCard("بيشتغل مع أي صيغة فيها مسار صوتي (mp4، mkv، avi، mov، ts، flv، 3gp، وأي ملف صوتي).")
         InfoCard("الصيغة المختارة: ${setup.spoken()}. يُحفظ في Music/Montajee.")
         ChoiceGroup("صيغة الصوت", listOf("mp3", "m4a", "wav"), setup.format, {
             when (it) { "mp3" -> "MP3، بيشتغل في أي حاجة"; "wav" -> "WAV، جودة كاملة وحجم أكبر"; else -> "M4A، أصغر حجم بنفس الجودة" }

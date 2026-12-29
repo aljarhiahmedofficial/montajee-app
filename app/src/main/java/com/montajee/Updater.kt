@@ -52,6 +52,11 @@ object Updater {
     private const val KEY_SKIP = "skipped_update"
     private val main = Handler(Looper.getMainLooper())
 
+    fun installedSizeMb(ctx: Context): Long = try {
+        val dir = ctx.packageManager.getPackageInfo(ctx.packageName, 0).applicationInfo?.sourceDir
+        if (dir.isNullOrBlank()) 0L else File(dir).length() / (1024 * 1024)
+    } catch (_: Throwable) { 0L }
+
     fun installedVersion(ctx: Context): String = try {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
     } catch (e: Exception) { "0" }
@@ -331,12 +336,17 @@ fun UpdateOverlay(vm: AppVm, ctx: Context) {
     }
     AlertDialog(
         onDismissRequest = { },
-        title = { Text("تحديث جديد متاح") },
+        title = { Text("تحديث جديد") },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                Text("الإصدار ${info.version}", style = MaterialTheme.typography.titleMedium)
+                // من غير أي رقم إصدار: بس وصف التحديث والأحجام
                 if (info.size > 0) {
                     Text("حجم التحديث: ${mb(info.size)} ميجا", style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val installed = Updater.installedSizeMb(ctx)
+                if (installed > 0) {
+                    Text("حجم التطبيق المثبت: $installed ميجا", style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(8.dp))

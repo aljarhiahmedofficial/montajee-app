@@ -130,8 +130,6 @@ fun HomeScreen(vm: AppVm) {
         Spacer(Modifier.height(4.dp))
         SectionCard("منتج الفيديو") { vm.push(Screen.VideoSection) }
         SectionCard("منتج الصوت") { vm.push(Screen.AudioSection) }
-        SectionCard("تسجيل الشاشة", "تسجيل شاشة الموبايل بالصوت وحفظه في الأفلام") { vm.push(Screen.ScreenRecord) }
-        SectionCard("تسجيل الصوت الداخلي", "تسجيل صوت الجهاز من غير فيديو") { vm.push(Screen.InternalAudio) }
         SectionCard("كاميرا الكفيف", "توجيه صوتي للتصوير بدون شاشة") { vm.push(Screen.BlindCamera) }
         SectionCard("المشاريع") { vm.push(Screen.Projects) }
         SectionCard("الإعدادات") { vm.push(Screen.Settings) }
@@ -198,6 +196,8 @@ fun ProgressScreen(vm: AppVm, activity: ComponentActivity) {
             when (val s = st) {
                 is JobUi.Done -> {
                     vm.resultPath = s.path; vm.resultKind = s.kind; vm.resultNote = s.note
+                    // النتيجة بتبقى هي الملف الحالي، فأي أداة تانية تشتغل على التعديل مش على الأصل.
+                    if (s.kind == Kind.VIDEO) vm.adoptResultAsVideo() else vm.adoptResultAsAudio()
                     vm.replaceTop(if (s.kind == Kind.VIDEO) Screen.VideoPreview else Screen.AudioPreview)
                 }
                 JobUi.Idle -> vm.pop()
@@ -358,12 +358,8 @@ fun AboutScreen(vm: AppVm) {
         try { ctx.resources.openRawResource(R.raw.lame_lgpl).bufferedReader().use { it.readText() } } catch (e: Exception) { "" }
     }
     Page("حول التطبيق", { vm.pop() }) {
-        InfoCard("منتاجي ${Updater.installedVersion(ctx)}")
+        InfoCard("منتاجي")
         InfoCard("تم تطوير التطبيق بواسطة الجارحي")
-        SectionTitle("تراخيص المكتبات")
-        Text("يستخدم التطبيق مكتبة LAME لترميز MP3 برخصة LGPL 2.1. النص الكامل أدناه.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(licence, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -371,7 +367,7 @@ fun AboutScreen(vm: AppVm) {
 fun SettingsScreen(vm: AppVm) {
     val ctx = LocalContext.current
     Page("الإعدادات", { vm.pop() }) {
-        InfoCard("إصدار التطبيق المثبت: ${Updater.installedVersion(ctx)}")
+        InfoCard("منتاجي — التطبيق جاهز للاستخدام")
         SectionCard("تحقق من التحديث", "معرفة إن كان هناك إصدار أحدث من منتاجي وتنزيله") {
             vm.checkUpdate(ctx, true)
         }

@@ -28,6 +28,8 @@ data class CamSetup(
     val flash: String = "auto",      // auto أو off أو on
     /** التوجيه الصوتي أثناء تصوير الفيديو: مطفّي افتراضيًا عشان صوت التطبيق ما يتسجلش في الفيديو. */
     val videoGuide: Boolean = false,
+    /** طريقة بدء التصوير: screen (دوس على الشاشة) أو volume (أزرار الصوت). */
+    val startBy: String = "screen",
 ) {
     val modeLabel: String get() = if (mode == "video") "فيديو" else "صورة"
     val cameraLabel: String get() = if (camera == "front") "أمامية" else "خلفية"
@@ -54,6 +56,7 @@ object CamPrefs {
     private const val K_PH = "cam_photo_h"
     private const val K_FLASH = "cam_flash"
     private const val K_VGUIDE = "cam_vguide"
+    private const val K_STARTBY = "cam_startby"
 
     fun load(ctx: Context): CamSetup = try {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -67,6 +70,7 @@ object CamPrefs {
             photoH = p.getInt(K_PH, 0),
             flash = p.getString(K_FLASH, "auto") ?: "auto",
             videoGuide = p.getBoolean(K_VGUIDE, false),
+            startBy = p.getString(K_STARTBY, "screen") ?: "screen",
         )
     } catch (_: Throwable) { CamSetup() }
 
@@ -76,7 +80,7 @@ object CamPrefs {
                 .putString(K_MODE, s.mode).putString(K_CAM, s.camera)
                 .putInt(K_VW, s.videoW).putInt(K_VH, s.videoH).putInt(K_FPS, s.videoFps)
                 .putInt(K_PW, s.photoW).putInt(K_PH, s.photoH)
-                .putString(K_FLASH, s.flash).putBoolean(K_VGUIDE, s.videoGuide).apply()
+                .putString(K_FLASH, s.flash).putBoolean(K_VGUIDE, s.videoGuide).putString(K_STARTBY, s.startBy).apply()
         } catch (_: Throwable) { }
     }
 }
@@ -137,6 +141,10 @@ fun BlindCameraSetupScreen(vm: AppVm) {
             { f -> when (f) { "auto" -> "أوتوماتيك، بيشتغل لو المكان ضلمة"; "on" -> "شغال دايمًا"; else -> "مقفول" } },
         ) { f -> update(setup.copy(flash = f)) }
 
+        ChoiceGroup(
+            "طريقة بدء التصوير", listOf("screen", "volume"), setup.startBy,
+            { if (it == "volume") "أزرار الصوت (فوق أو تحت)" else "الدوس على الشاشة" },
+        ) { v -> update(setup.copy(startBy = v)) }
         if (setup.mode == "video") {
             SwitchRow("التوجيه الصوتي أثناء تصوير الفيديو", setup.videoGuide) { v ->
                 update(setup.copy(videoGuide = v))

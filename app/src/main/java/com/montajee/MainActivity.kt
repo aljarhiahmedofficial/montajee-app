@@ -30,10 +30,6 @@ class MainActivity : ComponentActivity() {
         // Coming back from the system file picker after the process was reclaimed must not drop the
         // user back to the home screen with the chosen file gone.
         vm.restoreFrom(savedInstanceState)
-        // لو التسجيل اتبعت من اختصار برّه التطبيق: نفتح شاشة تسجيل الشاشة على طول
-        if (intent?.getBooleanExtra("autostart_screen_record", false) == true) {
-            vm.push(Screen.ScreenRecord)
-        }
         // إعدادات المسجل والكاميرا بتترجع زي ما المستخدم سابها
         FxStore.load(this, vm.studioFx)
         setContent {
@@ -43,6 +39,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val hook = CameraKeys.onVolume
+            if (hook != null) { hook(); return true }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onPause() {
@@ -86,8 +90,6 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.ConvertAudio -> "تحويل صيغة الصوت"
         Screen.EchoRange -> "صدى على جزء من الصوت"
         Screen.FxRegions -> "مؤثرات صوتية على مناطق من الفيديو"
-        Screen.ScreenRecord -> "تسجيل الشاشة"
-        Screen.InternalAudio -> "تسجيل الصوت الداخلي"
         Screen.ImageToVideoSetup -> "صوت إلى فيديو"
         Screen.Progress -> "المعالجة"
         Screen.VideoPreview -> "معاينة الفيديو"
@@ -134,8 +136,6 @@ fun Root(vm: AppVm, activity: ComponentActivity) {
         Screen.ConvertAudio -> ConvertAudioScreen(vm)
         Screen.EchoRange -> EchoRangeScreen(vm)
         Screen.FxRegions -> FxRegionsScreen(vm)
-        Screen.ScreenRecord -> ScreenRecordScreen(vm)
-        Screen.InternalAudio -> InternalAudioScreen(vm)
         Screen.ImageToVideoSetup -> ImageToVideoScreen(vm)
         Screen.Progress -> ProgressScreen(vm, activity)
         Screen.VideoPreview -> VideoPreviewScreen(vm)
